@@ -14,6 +14,8 @@ struct App: SwiftUI.App {
     @State private var failure: Failure?
 
     init() {
+        OAuth2.configurations = OAuth2.Configuration.allCases
+
         let store: LocalStore
         var failure: Failure?
 

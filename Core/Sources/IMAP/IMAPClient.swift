@@ -8,8 +8,12 @@ import NIO
 import NIOIMAP
 import NIOSSL
 import OSLog
+import Synchronization
 
 /// Configure `IMAPClient` with a single ``Server``.
+///
+/// A client owns the thread its connection runs on. Releasing the last reference to a client closes its connection, if
+/// it is still open, and ends that thread.
 public class IMAPClient {
     public let server: Server
 
@@ -24,6 +28,9 @@ public class IMAPClient {
     }
 
     /// Bootstrap NIO channel, connect to the configured ``Server``.
+    ///
+    /// - Throws: An ``IMAPError`` when the connection can't be opened or the server's capabilities can't be read. The
+    ///   connection is closed either way, so ``isConnected`` is `false` afterwards.
     public func connect() async throws {
         logger?.info("Connecting to \(self.server)…")
         resetInactiveChannel()
@@ -41,6 +48,9 @@ public class IMAPClient {
             try await refreshCapabilities()
         } catch {
             logger?.error("\(error)")
+            if channel != nil {
+                try? disconnect()  // Connected, but the capabilities couldn't be read; don't keep the connection
+            }
             throw IMAPError(error)
         }
     }
@@ -55,23 +65,125 @@ public class IMAPClient {
         self.channel = nil
     }
 
-    /// Log in to connected IMAP server using configured ``Server`` credentials.
-    public func login() async throws {
-        try await login(username: server.username ?? "", password: server.password ?? "")
+    /// Authenticate with connected IMAP ``Server``. Provided ``Authentication`` overrides `Server` configuration authentication.
+    ///
+    /// - Throws: ``IMAPError/authenticationFailed(_:failure:)`` when the server rejects an `OAUTHBEARER` or `XOAUTH2`
+    ///   token, typically because it has expired. The rejection arrives as soon as the server sends it; `failure`
+    ///   carries the server's reason when it gave one.
+    /// - Throws: ``IMAPError/authenticationCredentialNotFound`` when no ``Authentication`` is provided or configured.
+    /// - Throws: ``IMAPError/capabilityNotSupported(_:)`` when the server doesn't advertise the OAuth mechanism.
+    /// - Throws: ``IMAPError/commandFailed(_:)`` for every other failure, including a timeout.
+    /// - Note: `PLAIN` credentials are sent with `LOGIN` when the server doesn't advertise `AUTH=PLAIN` and `SASL-IR`,
+    ///   and tried again with `LOGIN` when it answers `AUTHENTICATE` with `NO`, so a wrong password surfaces as the
+    ///   `LOGIN` command failing and not as `authenticationFailed`. No other failure of `AUTHENTICATE` is followed by
+    ///   `LOGIN`.
+    /// - Important: Any failure closes the connection, so ``isConnected`` is `false` afterwards and the next attempt
+    ///   starts with ``connect()``. A sign-in that timed out may have stopped partway through `AUTHENTICATE`, and
+    ///   nothing else can be sent until it ends: "the client MUST send a complete command (including receiving all
+    ///   command continuation request responses and command continuations for the command) before initiating a new
+    ///   command" ([RFC 9051, section 2.2.1](https://www.rfc-editor.org/rfc/rfc9051#section-2.2.1)).
+    public func authenticate(_ authentication: Authentication? = nil) async throws {
+        do {
+            guard let authentication: Authentication = authentication ?? server.authentication else {
+                throw IMAPError.authenticationCredentialNotFound
+            }
+            logger?.info("Authenticating \(authentication)…")
+            try await signIn(authentication)
+        } catch {
+            // thunderbird-android also closes the connection whenever sign-in didn't succeed:
+            // https://github.com/thunderbird/thunderbird-android/blob/ac1f0e85f63c1b600ac443d1fb2d939bffff7de5/mail/protocols/imap/src/main/java/com/fsck/k9/mail/store/imap/RealImapConnection.kt#L113-L118
+            try? disconnect()
+            throw error
+        }
     }
 
-    /// Log in to connected IMAP ``Server`` using locally specified credentials.
+    // Send the credential with the mechanism it names
+    private func signIn(_ authentication: Authentication) async throws {
+        switch authentication {
+        case .oauthbearer:
+            try isSupported(.authenticate(.oauthBearer))
+            let capabilities: [Capability] = try await execute(command: AuthenticateCommand(authentication))
+            merge(capabilities: capabilities)
+        case .xoauth2:
+            try isSupported(.authenticate(.xoauth2))
+            let capabilities: [Capability] = try await execute(command: AuthenticateCommand(authentication))
+            merge(capabilities: capabilities)
+        case .plain(let user, let password):
+            do {
+                // Only a mechanism the server lists: "The server SHOULD list its supported authentication mechanisms
+                // in the response to the CAPABILITY command so that the client knows which authentication mechanisms
+                // to use" (RFC 9051, section 6.2.2). thunderbird-android goes straight to `LOGIN` without `AUTH=PLAIN`:
+                // https://github.com/thunderbird/thunderbird-android/blob/ac1f0e85f63c1b600ac443d1fb2d939bffff7de5/mail/protocols/imap/src/main/java/com/fsck/k9/mail/store/imap/RealImapConnection.kt#L335-L343
+                try isSupported(.authenticate(.plain))
+                try isSupported(.saslIR)
+                let capabilities: [Capability] = try await execute(command: AuthenticateCommand(authentication))
+                merge(capabilities: capabilities)
+            } catch IMAPError.capabilityNotSupported, IMAPError.authenticationFailed {
+                // `LOGIN` only when `AUTHENTICATE` wasn't sent (no `AUTH=PLAIN` or `SASL-IR`) or the server ended it
+                // with `NO`, which
+                // is also how a server turns down the mechanism itself: "If the requested authentication mechanism is
+                // not supported, the server SHOULD reject the AUTHENTICATE command by sending a tagged NO response"
+                // (RFC 9051, section 6.2.2). After any other failure, a timeout included, the exchange may still be
+                // open (see `authenticate`).
+                try await login(username: user, password: password)
+            }
+        }
+    }
+
+    /// Authenticate with connected IMAP ``Server`` using a credential from `credential`, and report an OAuth token the
+    /// server rejects to `invalidate`, trying once more with a new token when that might help.
+    ///
+    /// Whenever the server rejects an `OAUTHBEARER` or `XOAUTH2` token, `invalidate` is called with it, whether or not
+    /// the client tries again, so that the next sign-in anywhere gets a new token. If ``IMAPError/suggestsNewToken``
+    /// says a new token could fix the rejection, the client then calls `credential` again and signs in with what it
+    /// returns, reconnecting first if the connection closed. If that is the rejected credential again, for example
+    /// because there is no refresh token, the rejection is thrown without signing in a second time.
+    ///
+    /// A connection can outlive its token, and the server is the only one that knows when it has stopped accepting it:
+    /// "The client MAY request a new access token and retry the protected resource request"
+    /// ([RFC 6750, section 3.1](https://www.rfc-editor.org/rfc/rfc6750#section-3.1)). thunderbird-android works the
+    /// same way: `RealImapConnection.authWithOAuthToken` calls `OAuth2TokenProvider.invalidateToken()` after every
+    /// rejection, and retries once.
+    ///
+    /// - Parameters:
+    ///   - credential: Returns the credential to sign in with. After `invalidate`, it should return a new token.
+    ///   - invalidate: Records that the server rejected this OAuth credential.
+    /// - Throws: Whatever ``authenticate(_:)`` or ``connect()`` throws for the last attempt, or what `credential`
+    ///   throws.
+    public func authenticate(
+        with credential: () async throws -> Authentication,
+        invalidate: (_ rejected: Authentication) async -> Void
+    ) async throws {
+        let authentication: Authentication = try await credential()
+        do {
+            try await authenticate(authentication)
+        } catch let error as IMAPError where authentication.isOAuth && error.isRejection {
+            await invalidate(authentication)
+            guard error.suggestsNewToken else {
+                throw error
+            }
+            logger?.info("Token rejected; retrying with a new token…")
+            let retry: Authentication = try await credential()
+            guard retry != authentication else {
+                throw error  // No new token to try, for example because there's no refresh token
+            }
+            if !isConnected {
+                try await connect()
+            }
+            do {
+                try await authenticate(retry)
+            } catch let error as IMAPError where error.isRejection {
+                await invalidate(retry)  // As thunderbird-android does, so the next sign-in doesn't reuse it
+                throw error
+            }
+        }
+    }
+
+    /// Log in to connected IMAP ``Server`` using basic credentials.
     public func login(username: String, password: String) async throws {
         logger?.info("Logging in \(username)…")
         let capabilities: [Capability] = try await execute(command: LoginCommand(username: username, password: password))
-        if !capabilities.isEmpty {
-            // IMAP servers can return additional capabilities after login
-            logger?.info("Merging capabilities…")
-            for capability in capabilities {
-                self.capabilities.insert(capability)
-            }
-            logger?.info("Capabilities: \(self.capabilities)")
-        }
+        merge(capabilities: capabilities)
     }
 
     /// Log out from connected IMAP ``Server``; leave active NIO channel connection intact.
@@ -112,10 +224,10 @@ public class IMAPClient {
         return try await execute(command: NoopCommand())
     }
 
-    /// List all mailboxes on logged-in IMAP ``Server``.
+    /// List all mailboxes on logged-in IMAP ``Server``; status is omitted unless server supports `LIST-STATUS`.
     public func list(wildcard: Character = .wildcard) async throws -> [(Mailbox, Mailbox.Status?)] {
         logger?.info("Listing mailboxes…")
-        return try await execute(command: ListCommand(wildcard: wildcard))
+        return try await execute(command: ListCommand(options: .standard.filtered(capabilities), wildcard: wildcard))
     }
 
     /// Select current working mailbox in read/write mode.
@@ -225,8 +337,34 @@ public class IMAPClient {
         self.logger = logger
     }
 
-    // Run IMAP command through NIO `IMAPClientHandler` in channel and handle results
+    deinit {
+        // An event loop group keeps its threads, and any channel open on them, until it is shut down: "Those threads
+        // will not be shut down until `shutdownGracefully` or `syncShutdownGracefully` is called" (NIOPosix,
+        // `MultiThreadedEventLoopGroup`). Not the blocking one, since the last reference can be released anywhere,
+        // the group's own thread included.
+        group.shutdownGracefully { _ in }
+    }
+
+    // Run IMAP command through NIO `IMAPClientHandler` in channel and handle results. Commands run one at a time, in
+    // call order: each waits for the previous command to succeed, fail or time out before its handler is added, so no
+    // two handlers see each other's untagged responses. The timeout starts once the command's turn comes. Idle doesn't
+    // go through here and isn't queued.
+    //
+    // IMAP allows pipelining (RFC 9051, section 5.5), but untagged responses don't say which command they answer, and
+    // every handler in the pipeline reads them. thunderbird-android sends a command and reads its tagged reply under
+    // one lock on the connection, so it never has two in flight either:
+    // https://github.com/thunderbird/thunderbird-android/blob/a4213a3d3b1b30cd6baeaf9c7d480e0e60323665/mail/protocols/imap/src/main/java/com/fsck/k9/mail/store/imap/RealImapConnection.kt#L745-L767
+    //
+    // This orders single commands, not sequences: two callers' `SELECT` + `FETCH` can still interleave on the shared
+    // connection. Android avoids that by giving each open folder its own pooled connection (`RealImapStore`).
     private func execute<T: IMAPCommand>(command: T) async throws -> T.Result {
+        let turn: EventLoopPromise<Void> = group.next().makePromise(of: Void.self)
+        let previous: EventLoopFuture<Void>? = previousCommand.withLock { previous in
+            defer { previous = turn.futureResult }
+            return previous
+        }
+        defer { turn.succeed() }  // Runs last, after the handler is removed; frees the next command
+        try? await previous?.get()  // Never fails
         let logger: Logger? = logger  // Copy logger instead of capturing
         logger?.debug("Executing \(command)…")
         guard let channel, channel.isActive else {
@@ -235,7 +373,7 @@ public class IMAPClient {
         }
         let promise: EventLoopPromise<T.Result> = channel.eventLoop.makePromise(of: T.Result.self)
         let tag: String = UUID().uuidString(1)  // Hold onto specific auto-generated tag
-        let handler: T.Handler = T.Handler(tag: tag, promise: promise)
+        let handler: T.Handler = command.handler(tag: tag, promise: promise)
         let seconds: Int64 = max(command.timeout, 1)
         let task: Scheduled = group.next().scheduleTask(in: .seconds(seconds)) {
             let error: IMAPError = .timedOut(seconds: seconds)
@@ -259,7 +397,8 @@ public class IMAPClient {
         } catch {
             promise.fail(error)
             logger?.error("\(error)")
-            throw IMAPError.commandFailed(command.description)
+            // Reported as "command failed", except a rejected credential, which callers must be able to recognize
+            throw IMAPError(error, executing: command)
         }
     }
 
@@ -288,7 +427,7 @@ public class IMAPClient {
         defer { task.cancel() }
         do {
             try await channel.pipeline.addHandler(idleHandler!).get()
-            let command: TaggedCommand = TaggedCommand(tag: tag, command: .idleStart)
+            let command: TaggedCommand = TaggedCommand(tag: Command.Tag(stringLiteral: tag), command: .idleStart)
             let message: IMAPClientHandler.Message = IMAPClientHandler.OutboundIn.part(.tagged(command))
             try await channel.writeAndFlush(message).get()
             return idleEvents
@@ -328,6 +467,18 @@ public class IMAPClient {
         logger?.info("Channel reset; ready to connect")
     }
 
+    private func merge(capabilities: [Capability]) {
+        guard !capabilities.isEmpty else { return }
+        logger?.info("Merging capabilities…")
+        for capability in capabilities {
+            self.capabilities.insert(capability)
+        }
+        logger?.info("Capabilities: \(self.capabilities)")
+    }
+
+    // Completes when the most recently queued command finishes; see `execute(command:)`. A lock, not actor isolation,
+    // because `Account` shares one client per account with callers on any thread.
+    private let previousCommand: Mutex<EventLoopFuture<Void>?> = Mutex(nil)
     private var idleHandler: IdleHandler?
     private var channel: Channel?
     private var count: Int = 0
@@ -349,14 +500,21 @@ private extension ClientBootstrap {
         group: EventLoopGroup
     ) -> Self {
         Self(group: group).channelInitializer { channel in
-            try! channel.pipeline.syncOperations.addHandlers(
-                [
+            channel.eventLoop.makeCompletedFuture {
+                var handlers: [ChannelHandler] = [
                     // LoggingHandler(logger), // Enable byte-level logging
-                    TLSClientHandler(serverHostname: server.hostname),
                     IMAPClientHandler(parserOptions: .max)
                 ]
-            )
-            return channel.eventLoop.makeSucceededFuture(())
+                // TLS is a handler like any other, and it has to come first so that it wraps everything the IMAP
+                // handler reads and writes. Only add it when the server expects TLS: with `.none` the server speaks
+                // plain text from the first byte, so a TLS handshake would get no answer and the connection would
+                // never reach CAPABILITY. `.startTLS` gets the handler too, because STARTTLS isn't implemented here
+                // yet and those servers are connected to with TLS from the start.
+                if server.connectionSecurity != .none {
+                    handlers.insert(try TLSClientHandler(serverHostname: server.hostname), at: 0)
+                }
+                try channel.pipeline.syncOperations.addHandlers(handlers)
+            }
         }
     }
 }
@@ -365,8 +523,8 @@ private extension NIOSSLContext {
     static var ssl: Self { try! Self(configuration: .makeClientConfiguration()) }
 }
 
-private func TLSClientHandler(serverHostname: String? = nil) -> NIOSSLClientHandler {
-    try! NIOSSLClientHandler(context: .ssl, serverHostname: serverHostname)
+private func TLSClientHandler(serverHostname: String? = nil) throws -> NIOSSLClientHandler {
+    try NIOSSLClientHandler(context: .ssl, serverHostname: serverHostname)
 }
 
 private extension ResponseParser.Options {

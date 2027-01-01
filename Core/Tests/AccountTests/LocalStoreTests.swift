@@ -25,8 +25,14 @@ struct LocalStoreTests {
             preview: "Hello"
         )
         let email: Email = Email(
-            from: [.address(EmailAddress("sender@example.com", label: "Sender"))],
-            to: [.group(label: "Team", addresses: [EmailAddress("a@example.com"), EmailAddress("b@example.com")])],
+            from: [EmailAddress("sender@example.com", label: "Sender")],
+            to: [
+                EmailAddress.Group(
+                    [
+                        EmailAddress("a@example.com"),
+                        EmailAddress("b@example.com")
+                    ], label: "Team")
+            ],
             received: Date(timeIntervalSince1970: 1_700_000_000),
             subject: "Hello",
             body: body,
@@ -41,9 +47,11 @@ struct LocalStoreTests {
         let cached: Email? = try store.loadEmailBody(for: uid, in: "INBOX")
         #expect(cached?.subject == "Hello")
         #expect(cached?.id == "message-1")
-        #expect(cached?.from == [.address(EmailAddress("sender@example.com", label: "Sender"))])
-        #expect(cached?.to == [.group(label: "Team", addresses: [EmailAddress("a@example.com"), EmailAddress("b@example.com")])])
-        #expect(cached?.flags == [.seen, .keyword("NonJunk")])
+        #expect(cached?.from.first as? EmailAddress == EmailAddress("sender@example.com", label: "Sender"))
+        let cachedGroup = cached?.to.first as? EmailAddress.Group
+        #expect(cachedGroup?.label == "Team")
+        #expect(cachedGroup?.addresses == [EmailAddress("a@example.com"), EmailAddress("b@example.com")])
+        #expect(cached?.flags == Set<UnifiedFlag>([.seen, .keyword("NonJunk")]))
         #expect(cached?.body?.text == "Hello")
         #expect(cached?.body?.html(.none) == "<p>Hello</p>")
         #expect(cached?.body?.preview == "Hello")

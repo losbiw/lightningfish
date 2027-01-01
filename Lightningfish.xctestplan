@@ -14,7 +14,7 @@
   "testTargets" : [
     {
       "target" : {
-        "containerPath" : "container:lightningfish.xcodeproj",
+        "containerPath" : "container:Lightningfish.xcodeproj",
         "identifier" : "1521D8232D9C4D6300C4DFDF",
         "name" : "LightningfishTests"
       }

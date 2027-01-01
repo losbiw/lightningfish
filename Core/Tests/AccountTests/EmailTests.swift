@@ -28,13 +28,13 @@ struct EmailTests {
         #expect(aol.subject == "Email activity on account")
         #expect(aol.sent == Date(timeIntervalSince1970: 1779277275.0))
         #expect(aol.received == Date(timeIntervalSince1970: 1779277306.0))
-        #expect(aol.from.first?.addresses.first == "from@aol.com")
+        #expect(aol.from.first as? EmailAddress == "from@aol.com")
         #expect(aol.from.count == 1)
-        #expect(aol.sender.first?.addresses.first == "sender@aol.com")
+        #expect(aol.sender.first as? EmailAddress == "sender@aol.com")
         #expect(aol.sender.count == 1)
-        #expect(aol.replyTo.first?.addresses.first == "reply@aol.com")
+        #expect(aol.replyTo.first as? EmailAddress == "reply@aol.com")
         #expect(aol.replyTo.count == 1)
-        #expect(aol.to.first?.addresses.first == "Example <example@aol.com>")
+        #expect(aol.to.first as? EmailAddress == "Example <example@aol.com>")
         #expect(aol.to.count == 1)
         #expect(aol.cc.isEmpty)
         #expect(aol.bcc.isEmpty)
@@ -43,6 +43,8 @@ struct EmailTests {
                 "1598"
             ])
         #expect(aol.id == "AAYqCTjUMm7xS26Ui3FBV9j4skS")
+        #expect(aol.hasFlag(.seen))
+        #expect(aol.hasFlag(.answered))
 
         let gmail: Email = Email(IMAP.Message.gmail)
         #expect(
@@ -53,17 +55,21 @@ struct EmailTests {
         #expect(gmail.subject == "Summer Sale Ends Tomorrow!")
         #expect(gmail.sent == Date(timeIntervalSince1970: 1781993898.0))
         #expect(gmail.received == Date(timeIntervalSince1970: 1781993898.0))
-        #expect(gmail.from.first?.addresses.first == "Mailing List <list@example.com>")
+        #expect(gmail.from.first as? EmailAddress == "Mailing List <list@example.com>")
         #expect(gmail.from.count == 1)
         #expect(gmail.sender.isEmpty)
-        #expect(gmail.cc.first?.addresses.first == "copied@gmail.com")
-        #expect(gmail.cc.last?.addresses.last == "cc@example.com")
+        #expect(gmail.cc.first as? EmailAddress == "copied@gmail.com")
+        #expect(gmail.cc.last as? EmailAddress == "cc@example.com")
         #expect(gmail.cc.count == 2)
         #expect(
             gmail.threadID == [
                 "8509702061865707498"
             ])
         #expect(gmail.id == "1865707498850970206")
+        #expect(gmail.hasFlag(.seen))
+        #expect(gmail.hasFlag(.flagged))
+        #expect(gmail.hasLabel(.starred))
+        #expect(gmail.hasLabel(.important))
     }
 
     @Test func jmapEmailInit() {
@@ -76,10 +82,10 @@ struct EmailTests {
         #expect(fastmail.sent == Date(timeIntervalSince1970: 1772226074.0))
         #expect(fastmail.received == Date(timeIntervalSince1970: 1772226076.0))
         #expect(fastmail.sender.isEmpty)
-        #expect(fastmail.from.first?.addresses.first == "Fastmail <help@fastmail.com>")
+        #expect(fastmail.from.first as? EmailAddress == "Fastmail <help@fastmail.com>")
         #expect(fastmail.from.count == 1)
         #expect(fastmail.replyTo.isEmpty)
-        #expect(fastmail.to.first?.addresses.first == "example@fastmail.com")
+        #expect(fastmail.to.first as? EmailAddress == "example@fastmail.com")
         #expect(fastmail.to.count == 1)
         #expect(fastmail.cc.isEmpty)
         #expect(fastmail.bcc.isEmpty)
@@ -88,6 +94,34 @@ struct EmailTests {
                 "A-2QEdnnTnWc"
             ])
         #expect(fastmail.id == "StqU8lS8UWc7")
+    }
+
+    //Expect: Record the mailbox name the email was fetched from.
+    //Case: When an email is created from an IMAP message with a mailbox name.
+    @Test func imapMessageInit_recordsMailboxName_whenMailboxNameIsGiven() {
+        // Arrange
+        let input = "Archive/2026"
+        let expected = "Archive/2026"
+
+        // Act
+        let actual = Email(IMAP.Message.aol, mailboxName: input).mailboxName
+
+        // Assert
+        #expect(actual == expected)
+    }
+
+    //Expect: Record the mailbox's UIDVALIDITY when the email was fetched.
+    //Case: When an email is created from an IMAP message with a UIDVALIDITY.
+    @Test func imapMessageInit_recordsUIDValidity_whenUIDValidityIsGiven() {
+        // Arrange
+        let input: UIDValidity = 1_700_000_000
+        let expected: UIDValidity = 1_700_000_000
+
+        // Act
+        let actual = Email(IMAP.Message.aol, mailboxName: "INBOX", uidValidity: input).uidValidity
+
+        // Assert
+        #expect(actual == expected)
     }
 }
 
@@ -100,23 +134,23 @@ private extension IMAP.Message {
                 subject: "Email activity on account",
                 date: InternetMessageDate(Date(timeIntervalSince1970: 1779277275.0)),
                 from: [
-                    .address(EmailAddress("from@aol.com"))
+                    EmailAddress("from@aol.com")
                 ],
                 sender: [
-                    .address(EmailAddress("sender@aol.com"))
+                    EmailAddress("sender@aol.com")
                 ],
                 reply: [
-                    .address(EmailAddress("reply@aol.com"))
+                    EmailAddress("reply@aol.com")
                 ],
                 to: [
-                    .address(EmailAddress("example@aol.com", label: "Example"))
+                    EmailAddress("example@aol.com", label: "Example")
                 ],
                 cc: [],
                 bcc: [],
                 inReplyTo: nil,
                 messageID: "<4addb7e5-9bfa-48f6-833a-b7cd846064dc@example.com>"
             ),
-            flags: [],
+            flags: [.seen, .answered],
             gmailLabels: [],
             gmailMessageID: nil,
             gmailThreadID: nil,
@@ -134,25 +168,25 @@ private extension IMAP.Message {
                 subject: "Summer Sale Ends Tomorrow!",
                 date: InternetMessageDate(Date(timeIntervalSince1970: 1781993898.0)),
                 from: [
-                    .address(EmailAddress("list@example.com", label: "Mailing List"))
+                    EmailAddress("list@example.com", label: "Mailing List")
                 ],
                 sender: [],
                 reply: [
-                    .address(EmailAddress("reply@example.com"))
+                    EmailAddress("reply@example.com")
                 ],
                 to: [
-                    .address(EmailAddress("example@gmail.com", label: "Example"))
+                    EmailAddress("example@gmail.com", label: "Example")
                 ],
                 cc: [
-                    .address(EmailAddress("copied@gmail.com")),
-                    .address(EmailAddress("cc@example.com"))
+                    EmailAddress("copied@gmail.com"),
+                    EmailAddress("cc@example.com")
                 ],
                 bcc: [],
                 inReplyTo: nil,
                 messageID: "<fd838b6b-4245-406c-91b5-21f5d359135d@example.com>"
             ),
-            flags: [],
-            gmailLabels: [],
+            flags: [.seen, .flagged],
+            gmailLabels: GmailLabel.testLabels,
             gmailMessageID: 1_865_707_498_850_970_206,
             gmailThreadID: 8_509_702_061_865_707_498,
             internalDate: Date(timeIntervalSince1970: 1781993898.0),
@@ -184,11 +218,11 @@ private extension JMAP.Email {
             references: nil,
             sender: nil,
             from: [
-                .address(EmailAddress("help@fastmail.com", label: "Fastmail"))
+                EmailAddress("help@fastmail.com", label: "Fastmail")
             ],
             replyTo: nil,
             to: [
-                .address(EmailAddress("example@fastmail.com"))
+                EmailAddress("example@fastmail.com")
             ],
             cc: nil,
             bcc: nil,

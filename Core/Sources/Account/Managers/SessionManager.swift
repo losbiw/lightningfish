@@ -1,0 +1,155 @@
+// StateCoordinator.swift
+// Core
+//
+// Created by Vlad Skorinov on 29.06.2026.
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/
+//
+
+import Foundation
+
+@MainActor
+@Observable
+public final class SessionManager {
+    public let accountManager: AccountManager
+    private let store: LocalStore
+    private let preferences: UserPreferencesManager
+    private let unifiedMailboxManager: UnifiedMailboxManager
+
+    public var selectedAccount: Account? {
+        guard let selectedAccountId = preferences.selectedAccountId else {
+            return nil
+        }
+
+        return accountManager.allAccounts.first(where: { $0.id == selectedAccountId })
+    }
+
+    public var selectedMailbox: Mailbox? {
+        guard let account = selectedAccount,
+            let mailboxManager = unifiedMailboxManager.mailboxManager(for: account),
+            let selectedMailboxName = preferences.selectedMailboxName
+        else {
+            return nil
+        }
+
+        return mailboxManager.mailbox(selectedMailboxName)
+            ?? mailboxManager.mailbox("INBOX")
+            ?? mailboxManager.mailboxes.first
+    }
+
+    /// All per-account mailbox managers, for the account drawer.
+    public var mailboxManagers: [MailboxManager] {
+        unifiedMailboxManager.mailboxManagers
+    }
+
+    public init(store: LocalStore, accountManager: AccountManager) {
+        self.accountManager = accountManager
+        self.store = store
+        self.preferences = UserPreferencesManager(store: store, accounts: accountManager.allAccounts)
+        self.unifiedMailboxManager = UnifiedMailboxManager(store: store)
+    }
+
+    /// Loads persisted session state; call once when the app starts.
+    public func load() throws {
+        try preferences.load()
+        try ensureSelectedAccount()
+        updateMailboxManagers()
+    }
+
+    /// Brings the per-account mailbox managers in line with the current accounts.
+    public func updateMailboxManagers() {
+        unifiedMailboxManager.update(accounts: accountManager.allAccounts)
+    }
+
+    /// Selects an account and makes it the current one.
+    public func selectAccount(_ id: UUID) throws {
+        try preferences.selectAccount(id)
+        updateMailboxManagers()
+    }
+
+    /// Selects a mailbox for the current account.
+    public func selectMailbox(_ mailbox: Mailbox) throws {
+        guard let account = selectedAccount else {
+            throw AccountError.session(.noMailboxExists)
+        }
+        try preferences.selectMailbox(mailbox.name, for: account.id)
+    }
+
+    /// Refreshes the mailbox list for the selected account.
+    public func refreshMailboxes() async throws {
+        updateMailboxManagers()
+        guard let account = selectedAccount,
+            let mailboxManager = unifiedMailboxManager.mailboxManager(for: account)
+        else {
+            return
+        }
+        try await mailboxManager.refreshMailboxes()
+    }
+
+    public func deleteCurrentAccount() throws {
+        guard let selectedAccount else { return }
+
+        try accountManager.delete(selectedAccount)
+        try ensureSelectedAccount()
+        updateMailboxManagers()
+        // TODO: delete messages from the local DB here
+    }
+
+    public func loadEmails(cursor: UID? = nil) async throws -> [Email] {
+        updateMailboxManagers()
+        guard let account = selectedAccount else {
+            throw AccountError.session(.noMailboxExists)
+        }
+        guard let mailboxManager = unifiedMailboxManager.mailboxManager(for: account) else {
+            throw AccountError.session(.noMailboxExists)
+        }
+        if mailboxManager.mailboxes.isEmpty {
+            try await mailboxManager.refreshMailboxes()
+        }
+        guard let mailbox = selectedMailbox else {
+            throw AccountError.session(.noMailboxExists)
+        }
+
+        return try await mailboxManager.emails(in: mailbox, cursor: cursor)
+    }
+
+    /// Loads a message's full body for the selected mailbox.
+    public func emailWithBody(for uid: UID) async throws -> Email? {
+        updateMailboxManagers()
+        guard let account = selectedAccount,
+            let mailboxManager = unifiedMailboxManager.mailboxManager(for: account),
+            let mailbox = selectedMailbox
+        else {
+            throw AccountError.session(.noMailboxExists)
+        }
+        return try await mailboxManager.emailWithBody(for: uid, in: mailbox)
+    }
+
+    public func markAsRead(_ emails: some Sequence<String>) {
+
+    }
+
+    private func ensureSelectedAccount() throws {
+        if let selectedAccountId = preferences.selectedAccountId,
+            accountManager.account(for: selectedAccountId) != nil
+        {
+            return
+        }
+        if let firstAccount = accountManager.allAccounts.first {
+            try preferences.selectAccount(firstAccount.id)
+        }
+    }
+}
+
+public enum SessionError: Error, CustomStringConvertible {
+    case noMailboxExists
+
+    // MARK: CustomStringConvertible
+    public var description: String {
+        switch self {
+        case .noMailboxExists: "No mailbox exists"
+        }
+    }
+}

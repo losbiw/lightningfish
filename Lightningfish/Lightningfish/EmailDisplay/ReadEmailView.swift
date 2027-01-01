@@ -8,7 +8,6 @@ import WebKit
 import Account
 
 struct ReadEmailView: View {
-    @Environment(MailboxManager.self) private var mailboxManager: MailboxManager
     @Environment(SessionManager.self) private var session: SessionManager
     @State private var failure: Failure?
     @State private var email: Email
@@ -23,13 +22,13 @@ struct ReadEmailView: View {
             return
         }
 
-        guard let uid = email.uid, let mailbox = session.selectedMailbox else {
+        guard let uid = email.uid else {
             failure = Failure(AccountError.session(.noMailboxExists), title: "Mailbox not selected")
             return
         }
 
         do {
-            if let emailWithBody = try await mailboxManager.emailWithBody(for: uid, in: mailbox) {
+            if let emailWithBody = try await session.emailWithBody(for: uid) {
                 email = emailWithBody
             }
         } catch {
@@ -261,11 +260,11 @@ struct SenderView: View {
         fullEmail = email
     }
 
-    private var from: [MailAddress]
-    private var sender: [MailAddress]
-    private var replyTo: [MailAddress]
-    private var recipients: [MailAddress]
-    private var toText: [MailAddress]
+    private var from: [EmailAddressProtocol]
+    private var sender: [EmailAddressProtocol]
+    private var replyTo: [EmailAddressProtocol]
+    private var recipients: [EmailAddressProtocol]
+    private var toText: [EmailAddressProtocol]
     private var date: Date
     private var fullEmail: Email
     @State private var showSenderRecipientInfo = false
@@ -275,10 +274,10 @@ struct SenderView: View {
         HStack {
             VStack(alignment: .leading) {
                 HStack {
-                    Text(from.first?.displayName ?? "").font(.title3)
+                    Text(from.first?.addresses.first?.label ?? from.first?.addresses.first?.value ?? "").font(.title3)
                 }
                 HStack {
-                    Text("To: \(toText.first?.displayName ?? "")")
+                    Text("To: \(toText.first?.addresses.first?.label ?? toText.first?.addresses.first?.value ?? "")")
                     if recipients.count > 0 {
                         Text("+\(recipients.count)")
                     }
@@ -415,10 +414,10 @@ struct ContactCellView: View {
 
 #Preview {
     let tempEmail = Email(
-        from: [MailAddress.address(EmailAddress("sender1@test.com", label: "Sender1"))],
-        sender: [MailAddress.address(EmailAddress("sender1@test.com", label: "Sender1"))],
-        replyTo: [MailAddress.address(EmailAddress("sender1@test.com", label: "Sender1"))],
-        to: [MailAddress.address(EmailAddress("rheaThun@thundermail.com", label: "Rhea Thunderbird"))],
+        from: [EmailAddress("sender1@test.com", label: "Sender1")],
+        sender: [EmailAddress("sender1@test.com", label: "Sender1")],
+        replyTo: [EmailAddress("sender1@test.com", label: "Sender1")],
+        to: [EmailAddress("rheaThun@thundermail.com", label: "Rhea Thunderbird")],
         bcc: [],
         cc: [],
         sent: Date(),

@@ -5,15 +5,28 @@
 import Account
 import SwiftUI
 
+/// A collapsible card in the drawer that shows one account and its folders.
+///
+/// The label shows the account's avatar, name, and (when the name isn't itself an email address) its first identity's
+/// address. Expanding the card lists the account's folders as `MailboxDropdownRowView`s. While collapsed, the label
+/// shows the total unread count for the account.
+///
+/// The account comes from the `FolderManager` in the environment, so callers must inject one for the account to show.
+///
+/// The collapsed unread count is the folder manager's `unreadCount`: every folder's unread emails, subfolders
+/// included. A folder with a `nil` `unreadEmails` counts as zero.
+///
+/// - Parameter select: Called with the mailbox of any folder row that's tapped; the mailbox belongs to this card's
+///   account.
 struct AccountFolderDisclosureView: View {
     @Environment(FolderManager.self) private var folderManager: FolderManager
     @State private var isExpanded: Bool = false
-    @State private var unreadCount: Int = 0
+    var select: (Mailbox) -> Void
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             ForEach(folderManager.folders) { folder in
-                MailboxDropdownRowView(folder: folder)
+                MailboxDropdownRowView(folder: folder, select: select)
             }
             .padding(.vertical, 10)
         } label: {
@@ -34,15 +47,11 @@ struct AccountFolderDisclosureView: View {
                 }.padding(.horizontal)
                     .foregroundStyle(.black)
                 Spacer()
-                if (!isExpanded && unreadCount > 0) {
-                    UnreadCounter(unreadCount: unreadCount, hasNew: false)
+                if (!isExpanded && folderManager.unreadCount > 0) {
+                    UnreadCounter(unreadCount: folderManager.unreadCount, hasNew: false)
                 }
             }.padding(.vertical, 10)
                 .safeAreaPadding(.horizontal)
-        }.task {
-            for folder in folderManager.folders {
-                unreadCount += folder.unreadEmails!
-            }
         }.padding(.horizontal, 10)
             .background {
                 RoundedRectangle(cornerRadius: 24)
@@ -54,6 +63,6 @@ struct AccountFolderDisclosureView: View {
 #Preview {
     @Previewable @State var mailboxes: FolderManager = FolderManager(account: Account("temp@email.com"))
 
-    AccountFolderDisclosureView()
+    AccountFolderDisclosureView { _ in }
         .environment(mailboxes)
 }

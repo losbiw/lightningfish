@@ -17,7 +17,7 @@ struct ContentView: View {
         if accountManager.allAccounts.isEmpty {
             WelcomeScreen($isSetupShown)
                 .sheet(isPresented: $isSetupShown) {
-                    ManualAccount()
+                    AccountView(isPresented: $isSetupShown)
                         .presentationDragIndicator(.visible)
                 }
         } else {
@@ -26,6 +26,7 @@ struct ContentView: View {
             }
             .task {
                 isSetupShown = false
+                session.updateMailboxManagers()
                 do {
                     try await accountManager.checkAndRenewExpirations()
                 } catch {

@@ -1,0 +1,340 @@
+// LocalStore.swift
+// Core
+//
+// Created by Vlad Skorinov on 28/06/2026.
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/
+//
+
+import Foundation
+import GRDB
+import EmailAddress
+import IMAP
+
+/// Basically just interfaces with GRDB, mostly adheres to the spec in `Database.md`
+public struct LocalStore {
+    private var dbQueue: DatabaseQueue
+
+    public init() throws {
+        let defaultDBURL = try FileManager.default
+            .url(for: .applicationDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            .appendingPathComponent("lightningfish.sqlite")
+            .path
+
+        try self.init(dbPath: defaultDBURL)
+    }
+
+    public init(dbPath: String) throws {
+        let migrator = LocalStoreMigrator()
+
+        dbQueue = try DatabaseQueue(path: dbPath)
+        try migrator.applyMigrations(db: dbQueue)
+    }
+
+    public func loadPreferences() throws -> UserPreferences? {
+        try dbQueue.read { db in
+            try UserPreferences.find(db, id: "1")
+        }
+    }
+
+    public func savePreferences(_ preferences: UserPreferences) throws {
+        try dbQueue.write { db in
+            try preferences.save(db)
+        }
+    }
+
+    // public func loadMailbox(_ mailbox: String) -> Mailbox {}
+}
+
+// MARK: Account DB methods
+extension LocalStore {
+    public func loadAccounts() throws -> [Account] {
+        try dbQueue.read { db in
+            try Account.fetchAll(db)
+        }
+    }
+
+    public func deleteAccount(_ id: UUID) throws {
+        let _ = try dbQueue.write { db in
+            try Account.deleteOne(db, id: id)
+        }
+    }
+
+    public func deleteAllAccounts() throws {
+        let _ = try dbQueue.write { db in
+            try Account.deleteAll(db)
+        }
+    }
+
+    public func saveAccounts(_ accounts: [Account]) throws {
+        try dbQueue.write { db in
+            try accounts.forEach { try $0.save(db) }
+        }
+    }
+}
+
+// MARK: Mailbox DB methods
+extension LocalStore {
+    public func loadEmails(for mailbox: String, cursor: UID?) throws -> [Email] {
+        try dbQueue.read { db in
+            var request =
+                EmailRecord
+                .filter(Column("mailbox") == mailbox)
+                .order(Column("received").desc)
+
+            if cursor != nil {
+                request = request.filter(Column("uid") < cursor?.rawValue)
+            }
+
+            return try EmailRecord.fetchAll(db, request).map { $0.toEmail() }
+        }
+    }
+
+    public func cacheEmails(in mailbox: String, emails: [Email]) throws {
+        try dbQueue.write { db in
+            for email in emails {
+                let emailRec = EmailRecord(email, mailbox: mailbox)
+                try emailRec.save(db)
+
+                if let body = email.body {
+                    let bodyRec = EmailBodyRecord(body: body, emailId: email.id, mailbox: mailbox)
+                    try bodyRec.save(db)
+                }
+            }
+        }
+    }
+
+    /// Loads one cached message, including its body when it has already been fetched.
+    public func loadEmailBody(for uid: UID, in mailbox: String) throws -> Email? {
+        try dbQueue.read { db in
+            let record =
+                try EmailRecord
+                .filter(Column("mailbox") == mailbox && Column("uid") == uid.rawValue)
+                .fetchOne(db)
+
+            guard let record else { return nil }
+
+            let body =
+                try EmailBodyRecord
+                .filter(Column("mailbox") == mailbox && Column("emailId") == record.id)
+                .fetchOne(db)?
+                .body
+
+            return record.toEmail(body: body)
+        }
+    }
+}
+
+/// A single persisted email address.
+public struct StoredEmail: Codable {
+    public let email: String
+    public let label: String?
+}
+
+/// A persistable representation of an email address or group.
+public struct StoredAddress: Codable {
+    public let email: String?
+    public let label: String?
+    public let addresses: [StoredEmail]?
+
+    public init(_ address: EmailAddressProtocol) {
+        if let group = address as? EmailAddress.Group {
+            self.email = nil
+            self.label = group.label
+            self.addresses = group.addresses.map { StoredEmail(email: $0.value, label: $0.label) }
+        } else if let address = address as? EmailAddress {
+            self.email = address.value
+            self.label = address.label
+            self.addresses = nil
+        } else {
+            self.email = address.addresses.map(\.value).joined(separator: ", ")
+            self.label = nil
+            self.addresses = nil
+        }
+    }
+
+    public var value: EmailAddressProtocol {
+        if let addresses {
+            return EmailAddress.Group(
+                addresses.map { EmailAddress($0.email, label: $0.label) as EmailAddressProtocol },
+                label: label
+            )
+        }
+        return EmailAddress(email ?? "", label: label)
+    }
+}
+
+public struct EmailRecord: Codable, Identifiable, FetchableRecord, PersistableRecord {
+    public let mailbox: String
+    public let from: [StoredAddress]
+    public let sender: [StoredAddress]
+    public let replyTo: [StoredAddress]
+    public let to: [StoredAddress]
+    public let bcc: [StoredAddress]
+    public let cc: [StoredAddress]
+    public let received: Date?
+    public let sent: Date?
+    public let messageID: [String]
+    public let threadID: [String]
+    public let inReplyTo: [String]
+    public let subject: String?
+    public let blobID: String?
+    public let uid: UInt32?
+    public let mailboxName: String?
+    public let uidValidity: UInt32?
+    public let preview: String?
+    public let flags: Set<UnifiedFlag>?
+    public let id: String
+
+    public init(_ email: Email, mailbox: String) {
+        self.from = email.from.map(StoredAddress.init)
+        self.sender = email.sender.map(StoredAddress.init)
+        self.replyTo = email.replyTo.map(StoredAddress.init)
+        self.to = email.to.map(StoredAddress.init)
+        self.bcc = email.bcc.map(StoredAddress.init)
+        self.cc = email.cc.map(StoredAddress.init)
+        self.received = email.received
+        self.sent = email.sent
+        self.messageID = email.messageID
+        self.threadID = email.threadID
+        self.inReplyTo = email.inReplyTo
+        self.subject = email.subject
+        self.blobID = email.blobID
+        self.uid = email.uid?.rawValue
+        self.mailboxName = email.mailboxName
+        self.uidValidity = email.uidValidity.map { UInt32($0) }
+        self.preview = email.preview
+        self.flags = email.flags
+        self.id = email.id
+        self.mailbox = mailbox
+    }
+
+    public func toEmail(body: EmailBody? = nil) -> Email {
+        return Email(self, body: body)
+    }
+}
+
+extension Email {
+    public init(_ record: EmailRecord, body: EmailBody?) {
+        self.init(
+            from: record.from.map(\.value),
+            sender: record.sender.map(\.value),
+            replyTo: record.replyTo.map(\.value),
+            to: record.to.map(\.value),
+            bcc: record.bcc.map(\.value),
+            cc: record.cc.map(\.value),
+            received: record.received,
+            sent: record.sent,
+            messageID: record.messageID,
+            threadID: record.threadID,
+            inReplyTo: record.inReplyTo,
+            subject: record.subject,
+            body: body,
+            flags: record.flags ?? [],
+            blobID: record.blobID,
+            uid: record.uid.map { UID(rawValue: $0) },
+            mailboxName: record.mailboxName,
+            uidValidity: record.uidValidity.flatMap { UIDValidity(exactly: $0) },
+            preview: record.preview,
+            id: record.id
+        )
+    }
+}
+
+public struct EmailBodyRecord: Codable, FetchableRecord, PersistableRecord {
+    let mailbox: String
+    let emailId: String
+    let body: EmailBody
+
+    public init(body: EmailBody, emailId: String, mailbox: String) {
+        self.body = body
+        self.emailId = emailId
+        self.mailbox = mailbox
+    }
+}
+
+private struct LocalStoreMigrator {
+    private var migrator = DatabaseMigrator()
+
+    public init() {
+        // Tables mirror the `Codable` records one column per stored property, so GRDB can save and
+        // fetch them as-is. Column types are left to SQLite: JSON-encoded values go in as text.
+        migrator.registerMigration(
+            "Create account table",
+            migrate: { db in
+                try db.create(table: "account") { t in
+                    t.column("id").notNull()
+                    t.column("name")
+                    t.column("deletePolicy")
+                    t.column("identities")
+                    t.column("servers")
+                    t.column("avatarColor")
+                    t.column("authConfig")
+                    t.primaryKey(["id"])
+                }
+            })
+
+        migrator.registerMigration(
+            "Add account setup metadata",
+            migrate: { db in
+                try db.alter(table: "account") { t in
+                    t.add(column: "autoconfigured")
+                    t.add(column: "authChanged")
+                }
+            })
+
+        migrator.registerMigration(
+            "Create preferences table",
+            migrate: { db in
+                try db.create(table: "userPreferences") { t in
+                    t.column("id").notNull()
+                    t.column("selectedAccountId")
+                    t.column("selectedMailboxByAccount")
+                    t.primaryKey(["id"])
+                }
+            })
+
+        migrator.registerMigration(
+            "Create email cache tables",
+            migrate: { db in
+                try db.create(table: "emailRecord") { t in
+                    t.column("mailbox").notNull()
+                    t.column("id").notNull()
+                    t.column("from").notNull()
+                    t.column("sender").notNull()
+                    t.column("replyTo").notNull()
+                    t.column("to").notNull()
+                    t.column("bcc").notNull()
+                    t.column("cc").notNull()
+                    t.column("received")
+                    t.column("sent")
+                    t.column("messageID").notNull()
+                    t.column("threadID").notNull()
+                    t.column("inReplyTo").notNull()
+                    t.column("subject")
+                    t.column("blobID")
+                    t.column("uid")
+                    t.column("mailboxName")
+                    t.column("uidValidity")
+                    t.column("preview")
+                    t.column("flags")
+                    t.primaryKey(["mailbox", "id"])
+                }
+                try db.create(index: "emailRecord_by_mailbox_uid", on: "emailRecord", columns: ["mailbox", "uid"])
+
+                try db.create(table: "emailBodyRecord") { t in
+                    t.column("mailbox").notNull()
+                    t.column("emailId").notNull()
+                    t.column("body").notNull()
+                    t.primaryKey(["mailbox", "emailId"])
+                    t.foreignKey(["mailbox", "emailId"], references: "emailRecord", columns: ["mailbox", "id"], onDelete: .cascade)
+                }
+            })
+    }
+
+    public func applyMigrations(db: DatabaseQueue) throws {
+        try migrator.migrate(db)
+    }
+}

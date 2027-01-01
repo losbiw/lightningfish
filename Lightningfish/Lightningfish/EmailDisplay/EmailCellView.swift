@@ -20,7 +20,8 @@ struct EmailCellView: View {
     let isThread: Bool
 
     init(email: Email) {
-        self.sender = email.from[0].addresses[0].label ?? email.from[0].addresses[0].value
+        let from = email.from.first?.addresses.first
+        self.sender = from?.label ?? from?.value ?? ""
         self.subject = email.subject ?? ""
         // FIXME: fetch the preview independently somewhere or make a separate field for it
         self.preview = email.preview
@@ -110,10 +111,10 @@ struct EmailCellView: View {
     @Previewable @State var flags: FeatureFlags = FeatureFlags(distribution: .current)
 
     let tempEmail = Email(
-        from: [MailAddress.address(EmailAddress("sender1@test.com", label: "Sender1"))],
-        sender: [MailAddress.address(EmailAddress("sender1@test.com", label: "Sender1"))],
-        replyTo: [MailAddress.address(EmailAddress("sender1@test.com", label: "Sender1"))],
-        to: [MailAddress.address(EmailAddress("rheaThun@thundermail.com", label: "Rhea Thunderbird"))],
+        from: [EmailAddress("sender1@test.com", label: "Sender1")],
+        sender: [EmailAddress("sender1@test.com", label: "Sender1")],
+        replyTo: [EmailAddress("sender1@test.com", label: "Sender1")],
+        to: [EmailAddress("rheaThun@thundermail.com", label: "Rhea Thunderbird")],
         bcc: [],
         cc: [],
         sent: Date(),

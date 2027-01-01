@@ -245,10 +245,12 @@ public enum SortStrategy {
     @Previewable @State var flags: FeatureFlags = FeatureFlags(distribution: .current)
     let store = try! LocalStore()
     let accountManager = AccountManager(store: store)
+    let session = SessionManager(store: store, accountManager: accountManager)
 
     EmailListView()
         .environment(flags)
         .environment(accountManager)
+        .environment(session)
 }
 
 private extension ToolbarItemPlacement {

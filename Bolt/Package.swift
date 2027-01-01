@@ -17,26 +17,15 @@ let package: Package = Package(
     ],
     products: [
         .library(
-            name: "Bolt",
-            targets: [
-                "Bolt"
-            ]),
-        .library(
             name: "BoltUI",
             targets: [
                 "BoltUI"
             ])
     ],
     dependencies: [
-        .package(url: "https://github.com/toddheasley/bolt-design-system", branch: "swift-package")
+        .package(url: "https://github.com/thunderbird/bolt-design-system", branch: "main")
     ],
     targets: [
-        .target(
-            name: "Bolt",
-            dependencies: [
-                "BoltUI"
-            ],
-            swiftSettings: approachableConcurrency),
         .target(
             name: "BoltUI",
             dependencies: [

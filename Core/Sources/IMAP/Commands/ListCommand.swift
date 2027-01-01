@@ -94,11 +94,11 @@ extension [ReturnOption] {
 }
 
 extension MailboxName {
-    static var reference: Self { Self(ByteBuffer(string: "")) }
+    static var reference: Self { Self([]) }
 }
 
 extension MailboxPatterns {
     static func mailbox(_ wildcard: Character = .wildcard) -> Self {
-        .mailbox(ByteBuffer(string: "\(wildcard)"))
+        .mailbox(Array("\(wildcard)".utf8))
     }
 }

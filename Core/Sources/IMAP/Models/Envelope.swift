@@ -59,7 +59,7 @@ public struct Envelope: Sendable {
     }
 
     init(_ envelope: NIOIMAPCore.Envelope) {
-        subject = try? envelope.subject?.readableBytesView.description.headerDecoded()
+        subject = envelope.subject.flatMap { try? String(decoding: $0, as: UTF8.self).headerDecoded() }
         from = envelope.from.addresses
         sender = envelope.sender.addresses
         reply = envelope.reply.addresses

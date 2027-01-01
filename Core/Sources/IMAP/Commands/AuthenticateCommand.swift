@@ -122,13 +122,13 @@ class AuthenticateHandler: IMAPCommandHandler, @unchecked Sendable {
     private(set) var failure: AuthenticationFailure?
 
     /// What to send back for each challenge; see `Authentication.challengeResponse` for the per-mechanism rules.
-    private let challengeResponse: ByteBuffer
+    private let challengeResponse: IMAPBuffer
 
     /// Creates a handler that answers challenges the way the command's mechanism requires.
     ///
     /// - Parameter challengeResponse: The decoded bytes to answer each challenge with. NIOIMAP base64-encodes
     ///   them, so an empty buffer goes out as an empty line and `0x01` as `AQ==`.
-    init(tag: String, promise: EventLoopPromise<Result>, challengeResponse: ByteBuffer) {
+    init(tag: String, promise: EventLoopPromise<Result>, challengeResponse: IMAPBuffer) {
         self.promise = promise
         self.tag = tag
         self.challengeResponse = challengeResponse
@@ -148,7 +148,7 @@ class AuthenticateHandler: IMAPCommandHandler, @unchecked Sendable {
     /// Required by `IMAPCommandHandler`. ``AuthenticateCommand`` doesn't use it; it builds its handler with the
     /// response its mechanism calls for.
     required convenience init(tag: String, promise: EventLoopPromise<Result>) {
-        self.init(tag: tag, promise: promise, challengeResponse: ByteBuffer())
+        self.init(tag: tag, promise: promise, challengeResponse: IMAPBuffer())
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {

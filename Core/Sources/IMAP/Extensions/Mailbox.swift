@@ -17,7 +17,7 @@ extension Mailbox {
 
 extension MailboxName: @retroactive CustomStringConvertible, @retroactive ExpressibleByStringLiteral {
     public init(_ string: String) {
-        self.init(ByteBuffer(string: string))
+        self.init(Array(string.utf8))
     }
 
     // MARK: CustomStringConvertible

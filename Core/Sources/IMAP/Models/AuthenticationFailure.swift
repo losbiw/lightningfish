@@ -65,11 +65,16 @@ public struct AuthenticationFailure: CustomStringConvertible, Decodable, Equatab
     ///
     /// - Parameter challenge: The bytes of the challenge. NIOIMAP has already base64-decoded them by the time it
     ///   delivers `Response.authenticationChallenge`, so this is the raw JSON.
-    init?(_ challenge: ByteBuffer) {
-        guard let failure: Self = try? JSONDecoder().decode(Self.self, from: Data(challenge.readableBytesView)) else {
+    init?(_ challenge: [UInt8]) {
+        guard let failure: Self = try? JSONDecoder().decode(Self.self, from: Data(challenge)) else {
             return nil
         }
         self = failure
+    }
+
+    /// Convenience overload for callers and tests that still hold a `ByteBuffer`.
+    init?(_ challenge: ByteBuffer) {
+        self.init(Array(challenge.readableBytesView))
     }
 
     // MARK: CustomStringConvertible

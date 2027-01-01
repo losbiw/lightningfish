@@ -16,7 +16,7 @@ extension GmailLabel: @retroactive CustomStringConvertible {
 
     // MARK: Sample data for tests
     public static let testLabels = [
-        GmailLabel(ByteBuffer(string: "\\starred")),
-        GmailLabel(ByteBuffer(string: "\\important"))
+        GmailLabel(Array("\\starred".utf8)),
+        GmailLabel(Array("\\important".utf8))
     ]
 }

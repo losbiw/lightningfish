@@ -50,7 +50,7 @@ public enum Authentication: CustomStringConvertible, Equatable, Sendable {
             case .xoauth2(let user, let token):
                 data = Data("user=\(user)".utf8) + Data([1]) + Data("auth=Bearer \(token)".utf8) + Data([1]) + Data([1])
             }
-            return InitialResponse(ByteBuffer(bytes: data))
+            return InitialResponse(Array(data))
         }
     }
 
@@ -78,10 +78,10 @@ public enum Authentication: CustomStringConvertible, Equatable, Sendable {
     /// - Note: The other way to end the exchange is to cancel it with a line holding a single `*`
     ///   ([RFC 3501, section 6.2.2](https://www.rfc-editor.org/rfc/rfc3501#section-6.2.2)). That isn't used here
     ///   because NIOIMAP base64-encodes every continuation response, so a literal `*` can't be sent through it.
-    var challengeResponse: ByteBuffer {
+    var challengeResponse: IMAPBuffer {
         switch self {
-        case .oauthbearer: ByteBuffer(bytes: [1])
-        case .plain, .xoauth2: ByteBuffer()
+        case .oauthbearer: IMAPBuffer([1])
+        case .plain, .xoauth2: IMAPBuffer()
         }
     }
 

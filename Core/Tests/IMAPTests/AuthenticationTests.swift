@@ -97,7 +97,7 @@ struct AuthenticationTests {
     ])
     func challengeResponse_isMechanismAnswer_whenAuthenticationIsCreated(_ input: Authentication, _ expected: [UInt8]) {
         // Act
-        let actual = Array(input.challengeResponse.readableBytesView)
+        let actual = input.challengeResponse.copiedBytes()
 
         // Assert
         #expect(actual == expected)
@@ -220,5 +220,5 @@ struct AuthenticationTests {
 }
 
 private extension InitialResponse {
-    var string: String { String(buffer: data) }
+    var string: String { String(decoding: data, as: UTF8.self) }
 }

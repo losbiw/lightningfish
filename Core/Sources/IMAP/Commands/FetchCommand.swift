@@ -70,7 +70,7 @@ class FetchHandler: IMAPCommandHandler, @unchecked Sendable {
             case .streamingBegin(let kind, let byteCount):
                 streaming = (kind, Data(), byteCount)
             case .streamingBytes(let bytes):
-                streaming?.data.append(Data(bytes.readableBytesView))
+                streaming?.data.append(Data(bytes.copiedBytes()))
             case .streamingEnd:
                 if let streaming {
                     switch streaming.kind {

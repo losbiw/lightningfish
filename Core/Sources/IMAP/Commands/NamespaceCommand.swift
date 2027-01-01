@@ -77,5 +77,5 @@ private extension Namespace {
 }
 
 private extension NamespaceDescription {
-    var prefix: String { String(decoding: string.readableBytesView, as: UTF8.self) }
+    var prefix: String { String(decoding: string, as: UTF8.self) }
 }

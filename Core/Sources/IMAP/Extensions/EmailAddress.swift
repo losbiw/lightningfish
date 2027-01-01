@@ -23,7 +23,7 @@ extension NIOIMAPCore.EmailAddressGroup: @retroactive CustomStringConvertible {
 
     // MARK: CustomStringConvertible
     public var description: String {
-        let description: String = groupName.readableBytesView.description
+        let description: String = String(decoding: groupName, as: UTF8.self)
         return (try? description.headerDecoded()) ?? description
     }
 }
@@ -32,18 +32,19 @@ extension NIOIMAPCore.EmailAddress: @retroactive CustomStringConvertible {
 
     // MARK: CustomStringConvertible
     public var description: String {
-        guard let mailbox: String = mailbox?.readableBytesView.description,
-            !mailbox.isEmpty,
-            let host: String = host?.readableBytesView.description,
-            !host.isEmpty
+        guard let mailboxBytes = mailbox, !mailboxBytes.isEmpty,
+            let hostBytes = host, !hostBytes.isEmpty
         else {
             return ""
         }
+        let mailbox: String = String(decoding: mailboxBytes, as: UTF8.self)
+        let host: String = String(decoding: hostBytes, as: UTF8.self)
         let description: String = "\(mailbox)@\(host)"
-        if let personName: String = try? personName?.readableBytesView.description.headerDecoded(),
-            !personName.isEmpty
-        {
-            return "\(personName) <\(description)>"
+        if let personNameBytes = personName {
+            let personName: String = String(decoding: personNameBytes, as: UTF8.self)
+            if let decoded: String = try? personName.headerDecoded(), !decoded.isEmpty {
+                return "\(decoded) <\(description)>"
+            }
         }
         return description
     }

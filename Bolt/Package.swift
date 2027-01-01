@@ -11,9 +11,9 @@ let approachableConcurrency: [SwiftSetting] = [
 let package: Package = Package(
     name: "Bolt",
     platforms: [
-        .macOS(.v15),
-        .iOS(.v18),
-        .watchOS(.v11)
+        .macOS(.v26),
+        .iOS(.v26),
+        .watchOS(.v26)
     ],
     products: [
         .library(

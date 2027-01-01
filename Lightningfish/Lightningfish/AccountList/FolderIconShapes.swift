@@ -45,7 +45,7 @@ struct InboxIcon: View {
         }
     }
 
-    private struct Layer0: Shape {
+    private nonisolated struct Layer0: Shape {
         func path(in rect: CGRect) -> Path {
             var path = Path()
             let width = rect.size.width
@@ -129,7 +129,7 @@ struct InboxIcon: View {
         }
     }
 
-    private struct Layer1: Shape {
+    private nonisolated struct Layer1: Shape {
         func path(in rect: CGRect) -> Path {
             var path = Path()
             let width = rect.size.width
@@ -185,7 +185,7 @@ struct DraftIcon: View {
         }
     }
 
-    private struct Layer0: Shape {
+    private nonisolated struct Layer0: Shape {
         func path(in rect: CGRect) -> Path {
             var path = Path()
             let width = rect.size.width
@@ -206,7 +206,7 @@ struct DraftIcon: View {
         }
     }
 
-    private struct Layer1: Shape {
+    private nonisolated struct Layer1: Shape {
         func path(in rect: CGRect) -> Path {
             var path = Path()
             let width = rect.size.width
@@ -298,7 +298,7 @@ struct SentIcon: View {
         }
     }
 
-    private struct Layer0: Shape {
+    private nonisolated struct Layer0: Shape {
         func path(in rect: CGRect) -> Path {
             var path = Path()
             let width = rect.size.width
@@ -319,7 +319,7 @@ struct SentIcon: View {
         }
     }
 
-    private struct Layer1: Shape {
+    private nonisolated struct Layer1: Shape {
         func path(in rect: CGRect) -> Path {
             var path = Path()
             let width = rect.size.width
@@ -392,7 +392,7 @@ struct ArchiveIcon: View {
         }
     }
 
-    private struct Layer0: Shape {
+    private nonisolated struct Layer0: Shape {
         func path(in rect: CGRect) -> Path {
             var path = Path()
             let width = rect.size.width
@@ -424,7 +424,7 @@ struct ArchiveIcon: View {
         }
     }
 
-    private struct Layer1: Shape {
+    private nonisolated struct Layer1: Shape {
         func path(in rect: CGRect) -> Path {
             var path = Path()
             let width = rect.size.width
@@ -558,7 +558,7 @@ struct TrashIcon: View {
         }
     }
 
-    private struct Layer0: Shape {
+    private nonisolated struct Layer0: Shape {
         func path(in rect: CGRect) -> Path {
             var path = Path()
             let width = rect.size.width
@@ -588,7 +588,7 @@ struct TrashIcon: View {
         }
     }
 
-    private struct Layer1: Shape {
+    private nonisolated struct Layer1: Shape {
         func path(in rect: CGRect) -> Path {
             var path = Path()
             let width = rect.size.width
@@ -705,7 +705,7 @@ struct SpamIcon: View {
         }
     }
 
-    private struct Layer0: Shape {
+    private nonisolated struct Layer0: Shape {
         func path(in rect: CGRect) -> Path {
             var path = Path()
             let width = rect.size.width
@@ -721,7 +721,7 @@ struct SpamIcon: View {
         }
     }
 
-    private struct Layer1: Shape {
+    private nonisolated struct Layer1: Shape {
         func path(in rect: CGRect) -> Path {
             var path = Path()
             let width = rect.size.width
@@ -785,7 +785,7 @@ struct FolderIcon: View {
         }
     }
 
-    private struct Layer0: Shape {
+    private nonisolated struct Layer0: Shape {
         func path(in rect: CGRect) -> Path {
             var path = Path()
             let width = rect.size.width
@@ -806,7 +806,7 @@ struct FolderIcon: View {
         }
     }
 
-    private struct Layer1: Shape {
+    private nonisolated struct Layer1: Shape {
         func path(in rect: CGRect) -> Path {
             var path = Path()
             let width = rect.size.width

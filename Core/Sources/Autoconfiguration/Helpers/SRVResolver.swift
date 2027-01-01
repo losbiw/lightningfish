@@ -10,7 +10,7 @@ import dnssd
 /// Adapted from https://github.com/jamf/NoMAD-2/blob/main/NoMAD/SRVLookups/SRVResolver.swift
 ///
 /// Single-use: create one resolver per query. Resolves with `URLError(.cannotFindHost)` on error or timeout.
-class SRVResolver {
+final class SRVResolver: @unchecked Sendable {
     /// Seconds to wait for an answer before failing.
     let timeoutInterval: TimeInterval
 
@@ -21,12 +21,16 @@ class SRVResolver {
     /// - Throws: `URLError(.cannotFindHost)` on error or timeout.
     func query(_ query: String) async throws -> [SRVRecord] {
         try await withCheckedThrowingContinuation { continuation in
-            self.query(query) { result in
-                switch result {
-                case .success(let records):
-                    continuation.resume(returning: records)
-                case .failure(let error):
-                    continuation.resume(throwing: error)
+            // Every mutation of this resolver's state happens on `queue`, which also delivers dnssd callbacks and
+            // timeout events. Dispatching the start here keeps the initial setup from racing with them.
+            queue.async {
+                self.start(query) { result in
+                    switch result {
+                    case .success(let records):
+                        continuation.resume(returning: records)
+                    case .failure(let error):
+                        continuation.resume(throwing: error)
+                    }
                 }
             }
         }
@@ -64,7 +68,7 @@ class SRVResolver {
         }
     }
 
-    private func query(_ query: String, completion: Completion? = nil) {
+    private func start(_ query: String, completion: Completion? = nil) {
         self.completion = completion
         self.query = query
         let error: DNSServiceErrorType = DNSServiceQueryRecord(

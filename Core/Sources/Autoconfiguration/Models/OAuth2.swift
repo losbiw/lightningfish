@@ -4,6 +4,7 @@
 
 import Foundation
 import CryptoKit
+import Synchronization
 
 /// OAuth2 endpoints advertised in an Autoconfig document, plus the application-specific configuration
 /// (client ID, redirect URI) needed to run an authorization-code flow with PKCE.
@@ -178,8 +179,13 @@ public struct OAuth2: Decodable {
 
     /// Application-specific OAuth2 configurations, consulted by ``configuration(_:)``.
     ///
-    /// Set once at launch, before any lookups; access is not synchronized.
-    nonisolated(unsafe) public static var configurations: [Configuration] = []
+    /// Set once at launch, before any lookups. Access is synchronized so lookups from any task are safe.
+    private static let configurationStorage = Mutex<[Configuration]>([])
+
+    public static var configurations: [Configuration] {
+        get { configurationStorage.withLock { $0 } }
+        set { configurationStorage.withLock { $0 = newValue } }
+    }
 
     /// Find the configured OAuth2 setup for an email address by matching its MX hosts against ``configurations``.
     ///
@@ -188,6 +194,7 @@ public struct OAuth2: Decodable {
     /// - Throws: `URLError(.unsupportedURL)` if no MX host matches any configuration, or a DNS error.
     public static func configuration(_ emailAddress: String) async throws -> Self.Configuration {
         let records: [MXRecord] = try await DNSResolver.queryMX(emailAddress)
+        let configurations: [Configuration] = configurationStorage.withLock { $0 }
         for record in records {
             for configuration in configurations {
                 guard configuration.matches(record.host) else { continue }

@@ -15,7 +15,7 @@ extension OAuth2.Configuration: @retroactive CaseIterable {
 
     // MARK: AOL
     /// AOL Mail, matching AOL's mail hosts and Yahoo's `yahoodns.net` MX hosts.
-    static var aol: Self {
+    nonisolated static var aol: Self {
         try! Self(
             authURI: "https://api.login.aol.com/oauth2/request_auth",
             tokenURI: "https://api.login.aol.com/oauth2/get_token",
@@ -35,7 +35,7 @@ extension OAuth2.Configuration: @retroactive CaseIterable {
 
     // MARK: Fastmail
     /// Fastmail, matching `fastmail.com` and its `messagingengine.com` MX hosts.
-    static var fastmail: Self {
+    nonisolated static var fastmail: Self {
         try! Self(
             authURI: "https://api.fastmail.com/oauth/authorize",
             tokenURI: "https://api.fastmail.com/oauth/refresh",
@@ -55,7 +55,7 @@ extension OAuth2.Configuration: @retroactive CaseIterable {
 
     // MARK: Google
     /// Gmail and Google Workspace, matching `gmail.com`, `googlemail.com` and `google.com` hosts.
-    static var google: Self {
+    nonisolated static var google: Self {
         try! Self(
             authURI: "https://accounts.google.com/o/oauth2/v2/auth",
             tokenURI: "https://oauth2.googleapis.com/token",
@@ -75,7 +75,7 @@ extension OAuth2.Configuration: @retroactive CaseIterable {
 
     // MARK: Microsoft
     /// Outlook and Microsoft 365, matching `outlook.com` and `office365.com` hosts.
-    static var microsoft: Self {
+    nonisolated static var microsoft: Self {
         try! Self(
             authURI: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
             tokenURI: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
@@ -99,7 +99,7 @@ extension OAuth2.Configuration: @retroactive CaseIterable {
 
     // MARK: Thundermail
     /// Thundermail, matching `thundermail.com` and `tb.pro` hosts.
-    static var thundermail: Self {
+    nonisolated static var thundermail: Self {
         try! Self(
             authURI: "https://auth.tb.pro/realms/tbpro/protocol/openid-connect/auth",
             tokenURI: "https://auth.tb.pro/realms/tbpro/protocol/openid-connect/token",
@@ -121,7 +121,7 @@ extension OAuth2.Configuration: @retroactive CaseIterable {
 
     // MARK: Yahoo
     /// Yahoo Mail, matching Yahoo's mail hosts and its `yahoodns.net` MX hosts.
-    static var yahoo: Self {
+    nonisolated static var yahoo: Self {
         try! Self(
             authURI: "https://api.login.yahoo.com/oauth2/request_auth",
             tokenURI: "https://api.login.yahoo.com/oauth2/get_token",
@@ -141,7 +141,7 @@ extension OAuth2.Configuration: @retroactive CaseIterable {
 
     // MARK: CaseIterable
     /// Every provider configuration, in alphabetical order.
-    public static var allCases: [Self] {
+    nonisolated public static var allCases: [Self] {
         [
             .aol,
             .fastmail,
@@ -166,7 +166,7 @@ extension OAuth2.Configuration {
     /// the app's first scheme instead meant Microsoft's redirect was never caught and sign-in couldn't finish.
     ///
     /// - Throws: `URLError(.badURL)` if ``redirectURI`` has no scheme.
-    var callbackScheme: String {
+    nonisolated var callbackScheme: String {
         get throws {
             guard let scheme: String = URL(string: redirectURI)?.scheme else {
                 throw URLError(.badURL)

@@ -5,6 +5,10 @@ import PackageDescription
 /// A function keeps the semantics of the module that declares it, so this has to be applied to
 /// every target, tests included. Enabling it for some targets only would leave the package with
 /// two rule sets and diagnostics that depend on which side of a module boundary a call sits.
+///
+/// Core stays nonisolated by default so networking, parsing and NIO handlers can run off the main
+/// actor; UI-facing types opt in explicitly with `@MainActor`. The app and Bolt targets use
+/// default MainActor isolation instead.
 let approachableConcurrency: [SwiftSetting] = [
     .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
     .enableUpcomingFeature("InferIsolatedConformances")

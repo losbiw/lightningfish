@@ -7,6 +7,7 @@ import Foundation
 /// Manages and displays a single email message for a given account.
 ///
 /// The manager owns the current `Email` and can refresh it from the server using the account's configured protocol.
+@MainActor
 @Observable
 public final class EmailManager {
     public let account: Account

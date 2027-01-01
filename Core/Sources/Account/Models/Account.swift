@@ -10,6 +10,7 @@
 @_exported import SMTP
 import Foundation
 import GRDB
+import Synchronization
 
 /// Represents a user email account, including configuration, identities, servers, and authorization information.
 ///
@@ -272,7 +273,7 @@ extension Account {
     /// - Returns: An `IMAPClient` instance connected and logged in.
     var imapClient: IMAPClient {
         get async throws {
-            if let client: IMAPClient = Self.clients[id] as? IMAPClient {
+            if let client: IMAPClient = Self.cachedClient(IMAPClient.self, for: id) {
                 // IMAP Client already exists for account ID; reconnect and return
                 if !client.isConnected {
                     do {
@@ -280,7 +281,7 @@ extension Account {
                         try await client.authenticate(with: imapAuthentication, invalidate: invalidate)
                     } catch {
                         // The client closed its connection. Forget it too, so the next call starts with a new one.
-                        Self.clients[id] = nil
+                        Self.removeCachedClient(for: id)
                         throw error
                     }
                 }
@@ -293,7 +294,7 @@ extension Account {
                 let client: IMAPClient = IMAPClient(try IMAP.Server(incomingServer, authorization: authorization))
                 try await client.connect()
                 try await client.authenticate(with: imapAuthentication, invalidate: invalidate)
-                Self.clients[id] = client  // Donate to shared pool
+                Self.cacheClient(client, for: id)  // Donate to shared pool
                 return client
             }
         }
@@ -324,7 +325,7 @@ extension Account {
     /// - Returns: A `JMAPClient` instance with an active session.
     var jmapClient: JMAPClient {
         get async throws {
-            if let client: JMAPClient = Self.clients[id] as? JMAPClient, client.session != nil {
+            if let client: JMAPClient = Self.cachedClient(JMAPClient.self, for: id), client.session != nil {
                 // JMAP Client already exists for account ID; return
                 return client
             } else {
@@ -342,8 +343,24 @@ extension Account {
         }
     }
 
-    // Share existing IMAP and JMAP clients associated with account
-    nonisolated(unsafe) private static var clients: [UUID: Any] = [:]
+    // Share existing IMAP and JMAP clients associated with an account.
+    private static let clients = Mutex<[UUID: ClientBox]>([:])
+
+    private struct ClientBox: @unchecked Sendable {
+        let client: Any
+    }
+
+    private static func cachedClient<T>(_ type: T.Type, for id: UUID) -> T? {
+        clients.withLock { $0[id]?.client as? T }
+    }
+
+    private static func cacheClient(_ client: Any, for id: UUID) {
+        clients.withLock { $0[id] = ClientBox(client: client) }
+    }
+
+    private static func removeCachedClient(for id: UUID) {
+        clients.withLock { $0[id] = nil }
+    }
 }
 
 /// Adds functions for accessing emails and email details from the account.

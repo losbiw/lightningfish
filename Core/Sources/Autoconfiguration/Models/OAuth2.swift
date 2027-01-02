@@ -31,6 +31,20 @@ public struct OAuth2: Decodable {
         }
     }
 
+    /// A random OAuth2 `state` value used to bind an authorization response to the request that started it.
+    public struct State: Equatable, Sendable {
+        public let value: String
+
+        public init() {
+            var generator = SystemRandomNumberGenerator()
+            let bytes = (0..<32).map { _ in UInt8.random(in: UInt8.min...UInt8.max, using: &generator) }
+            self.value = Data(bytes).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+        }
+    }
+
     /// Application-specific OAuth2 client configuration for a provider.
     public struct Configuration: Codable, Equatable, Hashable, Sendable {
         /// Authorization endpoint.
@@ -55,8 +69,9 @@ public struct OAuth2: Decodable {
         /// - Parameters:
         ///   - hint: Email address to prepopulate as `login_hint`. Omitted when `nil` or empty.
         ///   - pkce: PKCE pair whose challenge is sent; keep it to complete ``tokenURL(_:pkce:)``.
+        ///   - state: Opaque state value to include and verify on the callback.
         /// - Returns: The authorization endpoint URL with the request parameters as query items.
-        public func authURL(hint: String? = nil, pkce: PKCE) -> URL {
+        public func authURL(hint: String? = nil, pkce: PKCE, state: State? = nil) -> URL {
             var components: URLComponents = URLComponents(string: authURI)!  // Validated during init
             var queryItems: [URLQueryItem] = [
                 URLQueryItem(name: "client_id", value: clientID),
@@ -68,6 +83,9 @@ public struct OAuth2: Decodable {
             ]
             if let hint, !hint.isEmpty {  // Prepopulate email address for specific user
                 queryItems.append(URLQueryItem(name: "login_hint", value: hint))
+            }
+            if let state {
+                queryItems.append(URLQueryItem(name: "state", value: state.value))
             }
             components.setQueryItemsEncodingPlus(queryItems)
             return components.url!

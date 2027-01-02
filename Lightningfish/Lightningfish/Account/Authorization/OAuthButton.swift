@@ -42,9 +42,6 @@ struct OAuthButton: View {
     }
 
     /// Present the provider's sign-in page, then exchange the returned code for tokens.
-    ///
-    /// - Note: Errors ``AccountError`` can't represent, such as the user cancelling, clear `error` rather than setting it.
-    // TODO: Tell user cancellation apart from real failures, and show the failures (#605).
     private func authenticate() async {
         error = nil
         do {
@@ -54,19 +51,22 @@ struct OAuthButton: View {
             guard let authConfig else {
                 throw AccountError.emailAddressNotSupported
             }
-            // TODO: Send an OAuth2 `state` parameter and check it on the callback. PKCE covers most of the risk.
             let pkce: OAuth2.PKCE = OAuth2.PKCE()
-            // Listen for the provider's own redirect scheme. Microsoft's (`msauth.net.thunderbird.ios`) differs from
-            // the app's first URL scheme and therefore would not trigger the callback.
+            let state = OAuth2.State()
             let authURL: URL = try await webAuthenticationSession.authenticate(
-                using: authConfig.authURL(hint: emailAddress.value, pkce: pkce),
+                using: authConfig.authURL(hint: emailAddress.value, pkce: pkce, state: state),
                 callback: .customScheme(authConfig.callbackScheme), additionalHeaderFields: [:]
             )
+            guard try authURL.state == state.value else {
+                throw OAuthSignInError.stateMismatch
+            }
             let code: String = try authURL.code
             await getToken(code: code, pkce: pkce)
             action()
+        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+            self.error = nil
         } catch {
-            self.error = AccountError(error)
+            self.error = error
         }
     }
 
@@ -132,6 +132,17 @@ struct OAuthButton: View {
     .padding()
 }
 
+/// Errors specific to completing an OAuth2 sign-in response.
+enum OAuthSignInError: LocalizedError {
+    case stateMismatch
+
+    var errorDescription: String? {
+        switch self {
+        case .stateMismatch: "The sign-in response didn't match the request that started it. Please try again."
+        }
+    }
+}
+
 /// Extends `Account` with OAuth2 sign-in state for ``OAuthButton``.
 private extension Account {
     /// Whether the account has an OAuth2 token, and whether it has expired.
@@ -180,5 +191,10 @@ private extension URL {
             }
             return code
         }
+    }
+
+    /// The `state` query item from an OAuth2 sign-in callback URL, or `nil` if it was omitted.
+    var state: String? {
+        URLComponents(string: absoluteString)?.queryItems?.first { $0.name == "state" }?.value
     }
 }

@@ -47,6 +47,7 @@ struct EmailListView: View {
     // MARK: UI State
     @State private var showDrawer = false
     @State private var showAddAccount = false
+    @State private var showRemoveConfirmation = false
     #if os(iOS)
     @State var editMode: EditMode = .inactive
     #endif
@@ -459,15 +460,16 @@ struct EmailListView: View {
                                 deleteSelection()
                             })
                     }
-                    Button(
-                        "account_sign_out_button",
-                        action: {
-                            do {
-                                try session.deleteCurrentAccount()
-                            } catch {
-                                failure = Failure(error, title: "Couldn't remove the account")
-                            }
-                        })
+                    Button("Sign out") {
+                        do {
+                            try session.signOutCurrentAccount()
+                        } catch {
+                            failure = Failure(error, title: "Couldn't sign out")
+                        }
+                    }
+                    Button("Remove account", role: .destructive) {
+                        showRemoveConfirmation = true
+                    }
                 } label: {
                     Label("options_button", systemImage: "ellipsis")
                 }.accessibilityHidden(showDrawer)
@@ -516,6 +518,18 @@ struct EmailListView: View {
         }
         .sheet(isPresented: $showAddAccount) {
             AccountView(isPresented: $showAddAccount)
+        }
+        .confirmationDialog("Remove account?", isPresented: $showRemoveConfirmation) {
+            Button("Remove account", role: .destructive) {
+                do {
+                    try session.deleteCurrentAccount()
+                } catch {
+                    failure = Failure(error, title: "Couldn't remove the account")
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Remove the selected account and all of its cached messages and drafts from this device?")
         }
         .errorAlert($failure)
     }

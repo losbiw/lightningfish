@@ -55,6 +55,12 @@ struct AuthorizationView: View {
             case .none:
                 EmptyView()
             }
+            if let error {
+                Text(error.localizedDescription)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 }

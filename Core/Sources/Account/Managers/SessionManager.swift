@@ -109,6 +109,14 @@ public final class SessionManager {
         try syncAccounts()
     }
 
+    /// Clears the current account's stored credential without deleting its settings or cache.
+    public func signOutCurrentAccount() throws {
+        guard var account = selectedAccount else { return }
+        account.authorization = .none
+        try accountManager.set(account)
+        try syncAccounts()
+    }
+
     /// The current account's sync status.
     public var currentSyncStatus: SyncStatus {
         guard let account = selectedAccount,

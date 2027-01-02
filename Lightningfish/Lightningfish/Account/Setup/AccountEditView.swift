@@ -228,7 +228,10 @@ struct ServerEditView: View {
                     .autoFormattingDisabled()
                     .frame(maxWidth: 72.0)
             }
-            ConnectionSecurityView($server.connectionSecurity)
+            ConnectionSecurityView(
+                $server.connectionSecurity,
+                options: server.serverProtocol == .imap ? [.tls, .none] : Server.ConnectionSecurity.allCases
+            )
         }
     }
 }
@@ -253,17 +256,24 @@ private extension Server {
 
 /// Picker for a server's connection security.
 struct ConnectionSecurityView: View {
-    /// - Parameter connectionSecurity: The selected connection security.
-    init(_ connectionSecurity: Binding<Server.ConnectionSecurity>) {
+    /// - Parameters:
+    ///   - connectionSecurity: The selected connection security.
+    ///   - options: The security modes offered. IMAP currently only supports implicit TLS or no encryption.
+    init(
+        _ connectionSecurity: Binding<Server.ConnectionSecurity>,
+        options: [Server.ConnectionSecurity] = Server.ConnectionSecurity.allCases
+    ) {
         _connectionSecurity = connectionSecurity
+        self.options = options
     }
 
     @Binding private var connectionSecurity: Server.ConnectionSecurity
+    private let options: [Server.ConnectionSecurity]
 
     // MARK: View
     var body: some View {
         Picker("account_server_settings_security_label", selection: $connectionSecurity) {
-            ForEach(Server.ConnectionSecurity.allCases, id: \.self) {
+            ForEach(options, id: \.self) {
                 Text($0.description.capitalized(.sentence))
             }
         }

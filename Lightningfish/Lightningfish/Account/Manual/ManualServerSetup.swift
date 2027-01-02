@@ -23,7 +23,8 @@ struct ManualServerSetup: View {
         self.incomingPort = tempAccount.incomingServer?.port ?? Server(.imap).port
         self.outGoingHostname = tempAccount.outgoingServer?.hostname ?? ""
         self.outGoingPort = tempAccount.outgoingServer?.port ?? Server(.smtp).port
-        self.incomingSecurity = tempAccount.incomingServer?.connectionSecurity ?? .tls
+        let incoming = tempAccount.incomingServer?.connectionSecurity ?? .tls
+        self.incomingSecurity = incoming == .startTLS ? .tls : incoming
         self.outgoingSecurity = tempAccount.outgoingServer?.connectionSecurity ?? .startTLS
     }
 
@@ -65,6 +66,9 @@ struct ManualServerSetup: View {
             guard (1...65535).contains(outgoingPortValue) else {
                 throw AccountError.validation("Enter a valid outgoing server port.")
             }
+            guard incomingSecurity != .startTLS else {
+                throw AccountError.validation("IMAP currently supports SSL/TLS or no encryption, not STARTTLS.")
+            }
 
             incomingServer.hostname = incomingHost
             incomingServer.port = incomingPortValue
@@ -101,7 +105,7 @@ struct ManualServerSetup: View {
                     }
                 }
                 AuthorizationView($account, error: $error, isEditable: true)
-                ConnectionSecurityView($incomingSecurity)
+                ConnectionSecurityView($incomingSecurity, options: [.tls, .none])
             }
             Section(header: Text("account_outgoing_server_label")) {
                 TextEntryWrapper("account_server_settings_server_label", "smtp.example.com", $outGoingHostname)

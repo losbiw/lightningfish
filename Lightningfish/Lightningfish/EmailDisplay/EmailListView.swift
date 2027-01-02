@@ -36,6 +36,14 @@ struct EmailListView: View {
         return mailbox?.role == .drafts || mailbox?.name.localizedCaseInsensitiveContains("draft") == true
     }
 
+    private var isEditing: Bool {
+        #if os(iOS)
+        editMode.isEditing
+        #else
+        false
+        #endif
+    }
+
     // MARK: UI State
     @State private var showDrawer = false
     @State private var showAddAccount = false
@@ -44,9 +52,22 @@ struct EmailListView: View {
     #endif
     @State var failure: Failure?
 
-    private var filteredEmails: [Email] {
-        guard let labelFilter else { return emails }
+    /// Server copies of drafts already represented by a local draft row are hidden so each draft appears once.
+    private var deduplicatedEmails: [Email] {
+        guard isDraftsMailbox, !localDrafts.isEmpty else { return emails }
+        let localDraftIDs: Set<String> = Set(localDrafts.map { $0.record.id.lowercased() })
         return emails.filter { email in
+            !email.messageID.contains { messageID in
+                let normalized = messageID.lowercased()
+                return localDraftIDs.contains { normalized.contains($0) }
+            }
+        }
+    }
+
+    private var filteredEmails: [Email] {
+        let source: [Email] = deduplicatedEmails
+        guard let labelFilter else { return source }
+        return source.filter { email in
             email.labels.contains { MessageLabel(gmailLabel: $0).id == labelFilter.id }
         }
     }
@@ -111,25 +132,42 @@ struct EmailListView: View {
         }
     }
 
+    private func refreshLocalState() {
+        if isDraftsMailbox, let accountID = session.selectedAccount?.id {
+            localDrafts = (try? session.draftManager.listDrafts(accountID: accountID)) ?? []
+        } else {
+            localDrafts = []
+        }
+        if let accountID = session.selectedAccount?.id {
+            availableLabels = (try? session.labels(for: accountID)) ?? []
+        }
+    }
+
+    private func deleteLocalDraft(_ stored: StoredDraft) {
+        guard let draftID = stored.draftID, let accountID = session.selectedAccount?.id else { return }
+        Task {
+            do {
+                try await session.deleteDraft(id: draftID, accountID: accountID)
+                await performLoad(reset: true)
+            } catch {
+                failure = Failure(error, title: "Couldn't delete the draft")
+            }
+        }
+    }
+
     @MainActor
     private func performLoad(reset: Bool) async {
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
+        refreshLocalState()
         let targetPage = reset ? 0 : page + 1
         do {
             let loaded = try await session.loadEmails(page: targetPage)
             emails = loaded
             page = targetPage
             hasMore = session.hasMoreEmails
-            if isDraftsMailbox, let accountID = session.selectedAccount?.id {
-                localDrafts = (try? session.draftManager.listDrafts(accountID: accountID)) ?? []
-            } else {
-                localDrafts = []
-            }
-            if let accountID = session.selectedAccount?.id {
-                availableLabels = (try? session.labels(for: accountID)) ?? []
-            }
+            refreshLocalState()
             hasLoaded = true
         } catch {
             failure = Failure(error, title: reset ? "Couldn't load messages" : "Couldn't load more messages")
@@ -230,9 +268,23 @@ struct EmailListView: View {
                                     .listRowSeparator(.hidden)
                                     .navigationLinkIndicatorVisibility(.hidden)
                                     .accessibilityHidden(showDrawer)
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                        Button(role: .destructive) {
+                                            deleteLocalDraft(stored)
+                                        } label: {
+                                            Label("Delete", systemImage: "trash")
+                                        }
+                                    }
+                                    .contextMenu {
+                                        Button(role: .destructive) {
+                                            deleteLocalDraft(stored)
+                                        } label: {
+                                            Label("Delete draft", systemImage: "trash")
+                                        }
+                                    }
                                 }
                             }
-                            if groupThreads {
+                            if groupThreads && !isEditing {
                                 ForEach(threads) { thread in
                                     NavigationLink {
                                         ThreadView(thread)
@@ -251,6 +303,7 @@ struct EmailListView: View {
                                     } label: {
                                         EmailCellView(email: email)
                                     }
+                                    .tag(email.id)
                                     .contentShape(Rectangle())
                                     #if os(iOS)
                                     .simultaneousGesture(
@@ -409,13 +462,14 @@ struct EmailListView: View {
         .searchable(text: $searchText, prompt: "Search mail")
         .task(id: "\(searchText)|\(searchScope.rawValue)") {
             let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let scope = searchScope
             guard !query.isEmpty else {
                 searchResults = []
                 isSearchingServer = false
                 serverSearchUnavailable = false
                 return
             }
-            searchResults = (try? session.searchLocal(query, scope: searchScope)) ?? []
+            searchResults = (try? session.searchLocal(query, scope: scope)) ?? []
             serverSearchUnavailable = false
             guard query.count >= 2 else {
                 isSearchingServer = false
@@ -423,13 +477,20 @@ struct EmailListView: View {
             }
             isSearchingServer = true
             do {
-                let remote = try await session.searchServer(query, scope: searchScope)
+                let remote = try await session.searchServer(query, scope: scope)
+                guard !Task.isCancelled,
+                    query == searchText.trimmingCharacters(in: .whitespacesAndNewlines),
+                    scope == searchScope
+                else { return }
                 let existing = Set(searchResults.map(\.id))
                 searchResults.append(contentsOf: remote.filter { !existing.contains($0.id) })
             } catch {
+                guard !Task.isCancelled else { return }
                 serverSearchUnavailable = true
             }
-            isSearchingServer = false
+            if !Task.isCancelled {
+                isSearchingServer = false
+            }
         }
         .onChange(of: session.selectedMailbox, initial: true) {
             loadEmails()

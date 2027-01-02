@@ -18,6 +18,16 @@ extension SequenceSet {
         self.init(range: MessageIdentifierRange(sequenceNumber))
     }
 
+    /// A contiguous sequence range, or `nil` when it would be empty or invalid.
+    public static func range(_ lower: Int, _ upper: Int) -> Self? {
+        guard let low = UInt32(exactly: lower), let high = UInt32(exactly: upper), low >= 1, low <= high else {
+            return nil
+        }
+        return Self(range: MessageIdentifierRange(
+            SequenceNumber(rawValue: low)...SequenceNumber(rawValue: high)
+        ))
+    }
+
     /// The newest `limit` messages of a mailbox that holds `count`: sequence numbers `max(1, count - limit + 1)`
     /// through `count`.
     ///

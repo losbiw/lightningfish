@@ -17,6 +17,8 @@ public final class MailboxManager {
     public private(set) var mailboxes: [Mailbox] = []
     /// Cached emails by mailbox name.
     public private(set) var emails: [String: [Email]] = [:]
+    /// Whether older messages remain on the server for each mailbox.
+    public private(set) var hasMore: [String: Bool] = [:]
     /// Manages folders corresponding to mailboxes.
     public let folderManager: FolderManager
 
@@ -88,9 +90,13 @@ public final class MailboxManager {
         }
     }
 
-    /// Loads emails for the mailbox, merging the local cache with the newest server messages.
-    public func emails(in mailbox: Mailbox, cursor: UID? = nil) async throws -> [Email] {
-        let serverEmails: [Email] = try await account.emails(inMailbox: mailbox)
+    /// Loads one page of emails for the mailbox, merging cached metadata with the server's page.
+    ///
+    /// Page 0 replaces the mailbox's list with the newest page; later pages add the next older page without
+    /// duplicating messages already loaded. Returns the complete list loaded so far.
+    public func loadEmails(in mailbox: Mailbox, page: Int = 0) async throws -> [Email] {
+        let result: Account.EmailPage = try await account.emailPage(in: mailbox, page: page)
+        let serverEmails: [Email] = result.emails
 
         // A different UIDVALIDITY means the mailbox's UIDs were reassigned; cached messages no longer refer to the
         // same messages, so drop them before loading.
@@ -101,12 +107,26 @@ public final class MailboxManager {
             }
         }
 
-        let cache: [Email] = try store.loadEmails(for: mailbox.name, accountId: account.id, cursor: cursor)
-        let mergedEmails = mergeEmails(cache, serverEmails)
-        self.emails[mailbox.name] = mergedEmails
-        try store.cacheEmails(in: mailbox.name, accountId: account.id, emails: mergedEmails)
+        let pageIDs: Set<String> = Set(serverEmails.map(\.id))
+        let cached: [Email] = try store.loadEmails(for: mailbox.name, accountId: account.id)
+        let cachedForPage: [Email] = cached.filter { pageIDs.contains($0.id) }
+        let mergedPage: [Email] = mergeEmails(cachedForPage, serverEmails)
+        try store.cacheEmails(in: mailbox.name, accountId: account.id, emails: mergedPage)
 
-        return mergedEmails
+        let merged: [Email]
+        if page == 0 {
+            merged = mergedPage
+        } else {
+            merged = mergeEmails(self.emails[mailbox.name] ?? [], mergedPage)
+        }
+        self.emails[mailbox.name] = merged
+        self.hasMore[mailbox.name] = result.hasMore
+        return merged
+    }
+
+    /// Loads emails for the mailbox, merging the local cache with the newest server messages.
+    public func emails(in mailbox: Mailbox, cursor: UID? = nil) async throws -> [Email] {
+        try await loadEmails(in: mailbox, page: 0)
     }
 
     /// Adds or removes flags on messages, updating both the server and the cached copy.

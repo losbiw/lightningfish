@@ -7,13 +7,19 @@ import SwiftUI
 
 struct EmailListView: View {
     @Environment(SessionManager.self) private var session: SessionManager
+    @Environment(AccountManager.self) private var accountManager: AccountManager
 
     @State private var selection: Set<String> = []
     @State private var path = NavigationPath()
     @State private var emails: [Email] = []
+    @State private var page: Int = 0
+    @State private var hasMore: Bool = false
+    @State private var hasLoaded: Bool = false
+    @State private var isLoading: Bool = false
 
     // MARK: UI State
     @State private var showDrawer = false
+    @State private var showAddAccount = false
     #if os(iOS)
     @State var editMode: EditMode = .inactive
     #endif
@@ -31,12 +37,11 @@ struct EmailListView: View {
         }
     }
 
-    //TODO: replace with backend unread state call
     func markSelectionAsRead() {
         Task {
             do {
                 try await session.markAsRead(selection)
-                emails = try await session.loadEmails()
+                await performLoad(reset: true)
             } catch {
                 failure = Failure(error, title: "Couldn't mark messages as read")
             }
@@ -49,49 +54,56 @@ struct EmailListView: View {
             do {
                 try await session.delete(selection)
                 selection.removeAll()
-                emails = try await session.loadEmails()
+                await performLoad(reset: true)
             } catch {
                 failure = Failure(error, title: "Couldn't delete messages")
             }
         }
     }
 
-    func loadEmails() {
-        Task {
-            do {
-                emails = try await session.loadEmails()
-            } catch {
-                failure = Failure(error, title: "Couldn't load messages")
-            }
+    @MainActor
+    private func performLoad(reset: Bool) async {
+        guard !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
+        let targetPage = reset ? 0 : page + 1
+        do {
+            let loaded = try await session.loadEmails(page: targetPage)
+            emails = loaded
+            page = targetPage
+            hasMore = session.hasMoreEmails
+            hasLoaded = true
+        } catch {
+            failure = Failure(error, title: reset ? "Couldn't load messages" : "Couldn't load more messages")
+            hasLoaded = true
         }
     }
 
-    func loadMoreEmails() {
-        guard let oldestEmail = emails.last else {
-            return
-        }
+    func loadEmails() {
+        Task { await performLoad(reset: true) }
+    }
 
-        Task {
-            do {
-                let additionalEmails = try await session.loadEmails(cursor: oldestEmail.uid)
-                emails.append(contentsOf: additionalEmails)
-            } catch {
-                failure = Failure(error, title: "Couldn't load more messages")
-            }
-        }
+    func loadMoreEmails() {
+        guard hasMore, !isLoading, !emails.isEmpty else { return }
+        Task { await performLoad(reset: false) }
     }
 
     var body: some View {
         NavigationStack(path: $path) {
             ZStack(alignment: .bottomTrailing) {
-                if emails.isEmpty {
+                if !hasLoaded && emails.isEmpty {
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .accessibilityHidden(showDrawer)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if emails.isEmpty {
                     VStack {
                         Text("empty_inbox")
                             .padding(.bottom, 5)
                         Text("new_messages_will_appear")
                             .padding(.bottom, 10)
                         Button {
-                            // TODO: trigger login flow
+                            showAddAccount = true
                         } label: {
                             Text("add_another_account")
                         }.buttonBorderShape(.capsule)
@@ -122,10 +134,15 @@ struct EmailListView: View {
                             .navigationLinkIndicatorVisibility(.hidden)
                             .accessibilityHidden(showDrawer)
                         }
+                        .refreshable {
+                            await performLoad(reset: true)
+                        }
 
-                        ProgressView()
-                            .progressViewStyle(.circular)
-                            .onAppear { loadMoreEmails() }
+                        if hasMore {
+                            ProgressView()
+                                .progressViewStyle(.circular)
+                                .onAppear { loadMoreEmails() }
+                        }
                     }
                     #if os(iOS)
                     .environment(\.editMode, $editMode)
@@ -247,6 +264,14 @@ struct EmailListView: View {
         }
         .onChange(of: session.selectedMailbox, initial: true) {
             loadEmails()
+        }
+        .onChange(of: path.count) {
+            if path.count == 0 {
+                loadEmails()
+            }
+        }
+        .sheet(isPresented: $showAddAccount) {
+            AccountView(isPresented: $showAddAccount)
         }
         .errorAlert($failure)
     }

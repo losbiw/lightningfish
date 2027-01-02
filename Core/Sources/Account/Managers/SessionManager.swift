@@ -103,7 +103,20 @@ public final class SessionManager {
         try syncAccounts()
     }
 
-    public func loadEmails(cursor: UID? = nil) async throws -> [Email] {
+    /// Whether older messages remain in the selected mailbox after the pages loaded so far.
+    public var hasMoreEmails: Bool {
+        updateMailboxManagers()
+        guard let account = selectedAccount,
+            let mailboxManager = unifiedMailboxManager.mailboxManager(for: account),
+            let mailbox = selectedMailbox
+        else {
+            return false
+        }
+        return mailboxManager.hasMore[mailbox.name] ?? false
+    }
+
+    /// Loads one page of the selected mailbox, newest first. Page 0 reloads the newest messages.
+    public func loadEmails(page: Int = 0) async throws -> [Email] {
         updateMailboxManagers()
         guard let account = selectedAccount else {
             throw AccountError.session(.noMailboxExists)
@@ -118,7 +131,7 @@ public final class SessionManager {
             throw AccountError.session(.noMailboxExists)
         }
 
-        return try await mailboxManager.emails(in: mailbox, cursor: cursor)
+        return try await mailboxManager.loadEmails(in: mailbox, page: page)
     }
 
     /// Loads a message's full body for the selected mailbox.

@@ -373,18 +373,28 @@ extension Account {
     /// https://github.com/thunderbird/thunderbird-android/blob/9368fc26317eacf8701fb2fbd30328957cfaf90c/core/android/account/src/main/kotlin/net/thunderbird/core/android/account/AccountDefaultsProvider.kt#L46-L51
     public static let visibleLimit: Int = 25
 
-    /// Fetches the newest emails in the specified mailbox, up to ``visibleLimit``.
+    /// A page of messages from a mailbox, newest first.
+    public struct EmailPage: Sendable {
+        /// The messages on this page, newest first.
+        public let emails: [Email]
+        /// Whether older messages remain before the start of this page.
+        public let hasMore: Bool
+    }
+
+    /// Fetches one page of a mailbox's messages, newest first.
     ///
-    /// Each returned email records the mailbox's name and UIDVALIDITY, so ``email(_:)`` can open the same mailbox later
-    /// and tell whether its UIDs still mean the same messages. Returns no emails without fetching when the server
-    /// reports the mailbox is empty. Messages flagged `\Deleted` are left out, so there may be fewer than
-    /// ``visibleLimit``; thunderbird-android leaves them out of a sync too (`NOT DELETED`).
+    /// Pages are counted from the newest message: page 0 holds the newest ``visibleLimit`` messages, page 1 the next
+    /// older ones, and so on. Only one bounded page is fetched from the server. Each returned email records the
+    /// mailbox's name and UIDVALIDITY, so ``email(_:)`` can open the same mailbox later and tell whether its UIDs
+    /// still mean the same messages.
     ///
-    /// - Parameter mailbox: The mailbox to fetch emails from. Defaults to the INBOX.
+    /// - Parameters:
+    ///   - mailbox: The mailbox to fetch emails from.
+    ///   - page: The zero-based page number counted from the newest message.
     /// - Throws: An error if fetching fails or protocol is not supported, or ``IMAPError/unexpectedResponse(_:)``
     ///   if the server didn't say how many messages the mailbox holds.
-    /// - Returns: The emails, newest first.
-    public func emails(in mailbox: Mailbox = Mailbox("INBOX", role: .inbox)) async throws -> [Email] {
+    /// - Returns: The page of emails, newest first, and whether older messages exist.
+    public func emailPage(in mailbox: Mailbox, page: Int = 0) async throws -> EmailPage {
         switch emailProtocol {
         case .imap:
             let client: IMAPClient = try await imapClient
@@ -395,14 +405,30 @@ extension Account {
             guard let count: Int = status.messageCount else {
                 throw IMAPError.unexpectedResponse("SELECT \(mailbox.name) didn't report a message count")
             }
-            guard let newest: SequenceSet = SequenceSet.newest(Self.visibleLimit, of: count) else {
-                return []  // An empty mailbox; fetching from it is an error on some servers
+            let offset: Int = page * Self.visibleLimit
+            let high: Int = count - offset
+            guard high > 0 else {
+                return EmailPage(emails: [], hasMore: false)
             }
-            let messages: MessageSet = try await client.fetch(newest)
-            return Self.emails(messages, mailboxName: mailbox.name, uidValidity: status.uidValidity)
+            let low: Int = max(1, high - Self.visibleLimit + 1)
+            guard let range: SequenceSet = SequenceSet.range(low, high) else {
+                return EmailPage(emails: [], hasMore: false)
+            }
+            let messages: MessageSet = try await client.fetch(range)
+            let emails: [Email] = Self.emails(messages, mailboxName: mailbox.name, uidValidity: status.uidValidity)
+            return EmailPage(emails: emails, hasMore: low > 1)
         case .jmap:
             throw AccountError.emailAddressNotSupported
         }
+    }
+
+    /// Fetches the newest emails in the specified mailbox, up to ``visibleLimit``.
+    ///
+    /// - Parameter mailbox: The mailbox to fetch emails from. Defaults to the INBOX.
+    /// - Throws: An error if fetching fails or protocol is not supported.
+    /// - Returns: The emails, newest first.
+    public func emails(in mailbox: Mailbox = Mailbox("INBOX", role: .inbox)) async throws -> [Email] {
+        try await emailPage(in: mailbox, page: 0).emails
     }
 
     /// The emails for fetched `messages`, newest first, leaving out messages flagged `\Deleted`.

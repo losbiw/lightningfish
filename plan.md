@@ -10,9 +10,17 @@
   - [x] 1.5 Duplicate reconciliation and retryable draft deletion
   - [x] 1.6 Explicit local/server draft locators and local-only Drafts folder
   - [x] 1.7 Single MIME-Version, Content-ID serialization, and APPEND handler tests
-- [ ] 2. First-version blockers outside drafts
+- [x] 2. First-version blockers outside drafts (code complete)
+  - [x] Persistence moved to Application Support; storage failure shown explicitly instead of silent in-memory fallback
+  - [x] OAuth state generation/validation, cancellation handling, visible errors, account edit, sign-out vs remove confirmation, IMAP STARTTLS restricted in setup UI
+  - [ ] OAuth provider app registration / client IDs — blocked on provider portal access
+  - [x] Reply/reply-all/forward builders, Reply-To/In-Reply-To/References headers, address-bar commit/validation, SMTP client shutdown, dead controls removed, nested NavigationView removed
+  - [x] Feature flags debug screen hidden in release, placeholders removed, remote flag fetch disabled, dependencies pinned, privacy manifest added
 - [ ] 3. Verification before calling v1 done (physical-device and live-provider checks pending access)
-- [ ] 4. Secondary polish
+  - [x] Core automated test suite passes reliably (`swift test --disable-sandbox`)
+  - [ ] Release/archive physical-device persistence check — requires device access
+  - [ ] Live provider setup/send/draft checks — requires provider accounts and app registrations
+- [ ] 4. Secondary polish (partially addressed; remaining items tracked below)
 
 ## Verdict
 

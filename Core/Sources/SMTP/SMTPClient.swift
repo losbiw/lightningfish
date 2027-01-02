@@ -76,6 +76,34 @@ public struct SMTPClient {
         try await sendSession(email, recipients: email.allRecipients)
     }
 
+    /// Connects to the server and authenticates, then quits, to check the outgoing server works.
+    ///
+    /// - Throws: An ``SMTPError`` if connecting, securing, signing in, or quitting fails.
+    public func test() async throws {
+        do {
+            let done: EventLoopPromise<Void> = group.next().makePromise()
+            let bootstrap: NIOClientTCPBootstrap = try .bootstrap(
+                server: server,
+                logger: logger,
+                group: group,
+                done: done
+            )
+            let connection: EventLoopFuture<any Channel> = bootstrap.connect(host: server.hostname, port: server.port)
+            connection.cascadeFailure(to: done)
+            try await withCheckedThrowingContinuation { continuation in
+                done.futureResult.map {
+                    connection.whenSuccess { $0.close(promise: nil) }
+                    continuation.resume()
+                }.whenFailure { error in
+                    connection.whenSuccess { $0.close(promise: nil) }
+                    continuation.resume(throwing: error)
+                }
+            }
+        } catch {
+            throw SMTPError(error)
+        }
+    }
+
     /// Send an email to all recipients over one connection.
     private func sendSession(_ email: Email, recipients: [EmailAddress]) async throws {
         do {
@@ -156,6 +184,50 @@ private extension NIOClientTCPBootstrap {
                     ByteHandler(RequestEncoder()),
                     SendHandler(email, recipients: recipients, server: server, done: done)
                 ]
+            )
+        }
+    }
+
+    /// Make a bootstrap that only connects and authenticates.
+    static func bootstrap(
+        server: Server,
+        logger: Logger? = nil,
+        group: EventLoopGroup,
+        done: EventLoopPromise<Void>
+    ) throws -> Self {
+        let bootstrap: Self = try makeBootstrap(server: server, group: group)
+        return bootstrap.channelInitializer { channel in
+            channel.pipeline.addHandlers(
+                [
+                    LoggingHandler(logger),
+                    MessageHandler(LineBasedFrameDecoder()),
+                    ResponseHandler(),
+                    ByteHandler(RequestEncoder()),
+                    SendHandler(server: server, done: done)
+                ]
+            )
+        }
+    }
+
+    /// Make the transport bootstrap with the server's security settings.
+    private static func makeBootstrap(server: Server, group: EventLoopGroup) throws -> Self {
+        switch server.connectionSecurity {
+        case .startTLS:
+            return try Self(
+                NIOTSConnectionBootstrap(group: group),
+                tls: NIOSSLClientTLSProvider(context: .ssl, serverHostname: server.hostname)
+            )
+        case .tls:
+            let bootstrap: Self = try Self(
+                NIOTSConnectionBootstrap(group: group),
+                tls: NIOSSLClientTLSProvider(context: .ssl, serverHostname: server.hostname)
+            )
+            bootstrap.enableTLS()
+            return bootstrap
+        case .none:
+            return Self(
+                NIOTSConnectionBootstrap(group: group),
+                tls: NIOTSClientTLSProvider()
             )
         }
     }

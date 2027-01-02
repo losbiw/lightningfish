@@ -30,6 +30,7 @@ struct AccountAutoView: View {
     @Binding private var account: Account
     @Binding private var path: NavigationPath
     @State private var isRefreshing: Bool = false
+    @State private var hasLoaded: Bool = false
     @State private var isTesting: Bool = false
     @State private var failure: Failure?
     /// Last sign-in error.
@@ -39,7 +40,12 @@ struct AccountAutoView: View {
     private func refresh() async {
         isRefreshing = true
         do {
-            account = try await account.autoconfigured()
+            let authenticationType: AuthenticationType = account.authenticationType
+            var refreshed: Account = try await account.autoconfigured()
+            if authenticationType != .none {
+                refreshed.authenticationType = authenticationType
+            }
+            account = refreshed
         } catch {
             failure = Failure(error, title: "Couldn't look up the mail server settings")
         }
@@ -94,13 +100,13 @@ struct AccountAutoView: View {
             AccountTestView(account)
                 .presentationDragIndicator(.visible)
         }
-        // TODO: Verify on a device: `.task` runs again when this screen reappears after `AccountEditView` is popped, and `refresh()` replaces the account, which would discard edits made there.
-        // TODO: Pull to refresh recreates the servers, which discards an authentication type the user changed.
         .refreshable(action: {
             await refresh()
         })
         .task {
+            guard !hasLoaded else { return }
             await refresh()
+            hasLoaded = true
         }
         .errorAlert($failure)
     }

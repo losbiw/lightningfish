@@ -8,7 +8,7 @@ import SwiftUI
 
 /// First screen of the manual setup flow: enter an email address, look up its settings, and sign in.
 ///
-/// From here, the user can edit the configuration found in ``ManualServerSetup``, or choose a protocol and enter servers by hand starting with ``EmailAccountTypeSelection``. A temporary **Demo** button autoconfigures and saves `demoEmail@gmail.com`.
+/// From here, the user can edit the configuration found in ``ManualServerSetup``, or choose a protocol and enter servers by hand starting with ``EmailAccountTypeSelection``.
 struct AccountInformation: View {
     /// - Parameter path: Navigation path to push the next screen onto.
     init(_ path: Binding<NavigationPath>) {
@@ -119,29 +119,6 @@ struct AccountInformation: View {
                     .listRowSeparator(.hidden)
                     .buttonStyle(.plain)
             }
-            // TEMP DEMO BUTTON
-            // TODO: Remove the Demo button before release. It is shown in release builds.
-            Button(action: {
-                Task {
-                    guard let account: Account = try? await .autoconfigured("demoEmail@gmail.com") else {
-                        return
-                    }
-                    do {
-                        try accountManager.set(account)
-                    } catch {
-                        failure = Failure(error, title: "Couldn't save the account")
-                    }
-                }
-            }) {
-                Text("Demo")
-                    .padding(5.5)
-                    .frame(maxWidth: .infinity)
-                    .underline()
-
-            }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .buttonStyle(.borderedProminent)
         }
         .navigationTitle("account_server_information_title")
         .scrollContentBackground(.hidden)

@@ -13,11 +13,13 @@ import NIOSSL
 /// `RCPT TO` for each To/Cc/Bcc recipient, `DATA`, the email, and `QUIT`. `done` succeeds after the reply to `QUIT`,
 /// or fails with the first error.
 final class SendHandler: ChannelInboundHandler, @unchecked Sendable {
-    let email: Email
+    let email: Email?
     /// Every recipient this session sends to, in To, Cc, Bcc order.
     let recipients: [EmailAddress]
     /// The server, its security setting and the credentials.
     let server: Server
+    /// When true, stop after authentication and `QUIT` without sending a message.
+    let verifyOnly: Bool
 
     /// Make a handler for one send.
     ///
@@ -31,11 +33,22 @@ final class SendHandler: ChannelInboundHandler, @unchecked Sendable {
         self.recipients = recipients
         self.server = server
         self.done = done
+        self.verifyOnly = false
         self.tlsActive = server.connectionSecurity == .tls
         if recipients.isEmpty {
             self.finished = true
             done.fail(SMTPError.emailRecipientNotFound)
         }
+    }
+
+    /// Make a handler that verifies the connection and credentials without sending a message.
+    init(server: Server, done: EventLoopPromise<Void>) {
+        self.email = nil
+        self.recipients = []
+        self.server = server
+        self.done = done
+        self.verifyOnly = true
+        self.tlsActive = server.connectionSecurity == .tls
     }
 
     private enum Step {
@@ -223,8 +236,15 @@ final class SendHandler: ChannelInboundHandler, @unchecked Sendable {
                 }
                 return
             }
-            send(context: context, command: .mailFrom(email.sender))
-            step = .mailFrom
+            if verifyOnly {
+                send(context: context, command: .quit)
+                step = .quit
+            } else if let email {
+                send(context: context, command: .mailFrom(email.sender))
+                step = .mailFrom
+            } else {
+                fail(SMTPError.emailRecipientNotFound)
+            }
         case .authCancel:
             fail(SMTPError.response("\(code) \(text)"))
         case .mailFrom:
@@ -247,6 +267,10 @@ final class SendHandler: ChannelInboundHandler, @unchecked Sendable {
         case .data:
             guard code == 354 else {
                 fail(SMTPError.response("\(code) \(text)"))
+                return
+            }
+            guard let email else {
+                fail(SMTPError.emailRecipientNotFound)
                 return
             }
             send(context: context, command: .transferData(email))

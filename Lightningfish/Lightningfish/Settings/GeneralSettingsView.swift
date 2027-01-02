@@ -9,6 +9,7 @@ struct GeneralSettingsView: View {
     @Environment(AccountManager.self) private var accountManager: AccountManager
     @Environment(\.openURL) private var openURL: OpenURLAction
     @State private var failure: Failure?
+    @State private var showAddAccount: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -39,11 +40,11 @@ struct GeneralSettingsView: View {
 
                         }
                     }
-                    NavigationLink(destination: {
-                        ManualAccount()
-                    }) {
+                    Button {
+                        showAddAccount = true
+                    } label: {
                         Label("Add Account", systemImage: "plus")
-                    }.navigationLinkIndicatorVisibility(.hidden)
+                    }
                 }
                 Section("Miscellaneous") {
                     NavigationLink("Feature Flags", destination: FeatureFlagDebugView())
@@ -57,6 +58,9 @@ struct GeneralSettingsView: View {
             }
         }
         .navigationTitle("settings_header")
+        .sheet(isPresented: $showAddAccount) {
+            AccountView(isPresented: $showAddAccount)
+        }
         .errorAlert($failure)
     }
 }

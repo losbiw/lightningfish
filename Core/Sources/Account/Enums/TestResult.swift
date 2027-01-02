@@ -67,13 +67,13 @@ extension Account {
                             continuation.yield(.success("IMAP \(capability)"))
                         }
                         try await client.logout()
-                        description = "SMTP SEND"
+                        description = "SMTP CONNECT"
                         guard let outgoingServer: Server = account.outgoingServer else {
                             throw SMTPError.serverProtocolMismatch
                         }
-                        // The stored credential, not one from `AuthorizationProvider`: SMTP takes only a password so
-                        // far, and `SMTP.Server` throws for an OAuth2 server before any token would be used.
-                        let _: SMTPClient = SMTPClient(try SMTP.Server(outgoingServer, authorization: account.authorization))
+                        let authorization: Authorization = try await AuthorizationProvider.shared.authorization(for: account)
+                        let smtpServer: SMTP.Server = try SMTP.Server(outgoingServer, authorization: authorization)
+                        try await SMTPClient(smtpServer).test()
                         continuation.yield(.success(description))
                     } catch {
                         continuation.yield(.failure(description, error: error))

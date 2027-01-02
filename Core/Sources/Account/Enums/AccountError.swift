@@ -32,6 +32,8 @@ public enum AccountError: CustomStringConvertible, Error, Equatable {
     case smtp(SMTPError)
     /// Any failure without a more specific case.
     case underlying(Error)
+    /// Input didn't pass account setup validation.
+    case validation(String)
 
     /// Wraps any error, keeping known error types specific.
     public init(_ error: Error) {
@@ -75,6 +77,7 @@ public enum AccountError: CustomStringConvertible, Error, Equatable {
         case .session(let error): "Session: \(error)"
         case .smtp(let error): "SMTP: \(error)"
         case .underlying(let error): "\(error)"
+        case .validation(let message): "Validation: \(message)"
         }
     }
 
@@ -105,6 +108,7 @@ extension AccountError: LocalizedError {
         case .session(let error): "\(error)"
         case .smtp(let error): "\(error)"
         case .underlying: "Something went wrong."
+        case .validation(let message): message
         }
     }
 

@@ -29,18 +29,50 @@ struct AccountEditView: View {
     @Binding private var isPresented: Bool
     @Binding private var account: Account
     @Binding private var path: NavigationPath
-    @State private var jmapServer: Server = Server(.jmap)
-    @State private var imapServer: Server = Server(.imap)
-    @State private var smtpServer: Server = Server(.smtp)
-    @State private var emailProtocol: Account.EmailProtocol = .imap
-    @State private var emailAddressLabel: String = ""
-    @State private var emailAddressValue: String = ""
-    @State private var name: String = ""
     @State private var isTesting: Bool = false
     @State private var failure: Failure?
 
     /// Last sign-in error.
     @State private var error: Error?
+
+    private var emailValueBinding: Binding<String> {
+        Binding(
+            get: { account.emailAddress?.value ?? "" },
+            set: { value in
+                account.identities = [EmailAddress(value, label: account.emailAddress?.label)]
+            }
+        )
+    }
+
+    private var emailLabelBinding: Binding<String> {
+        Binding(
+            get: { account.emailAddress?.label ?? "" },
+            set: { label in
+                account.identities = [EmailAddress(account.emailAddress?.value ?? "", label: label)]
+            }
+        )
+    }
+
+    private func serverBinding(_ protocolType: ServerProtocol, fallback: Server) -> Binding<Server> {
+        Binding(
+            get: { account.server(protocolType) ?? fallback },
+            set: { server in
+                if let index = account.servers.firstIndex(where: { $0.serverProtocol == protocolType }) {
+                    account.servers[index] = server
+                } else {
+                    account.servers.append(server)
+                }
+            }
+        )
+    }
+
+    private var imapServerBinding: Binding<Server> {
+        serverBinding(.imap, fallback: Server(.imap, connectionSecurity: .tls))
+    }
+
+    private var smtpServerBinding: Binding<Server> {
+        serverBinding(.smtp, fallback: Server(.smtp, connectionSecurity: .startTLS))
+    }
 
     /// Save the account and dismiss the sheet.
     private func save() {
@@ -61,24 +93,19 @@ struct AccountEditView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: .spacing()) {
-                TextField("", text: $name)
+                TextField("", text: $account.name)
                     .formInput("account_server_settings_name_label")
                     .autoFormattingDisabled()
-                TextField("your.email@example.com", text: $emailAddressValue)
+                TextField("your.email@example.com", text: emailValueBinding)
                     .formInput("account_server_settings_email_value_label")
                     .autoFormattingDisabled()
-                TextField("Pat Example", text: $emailAddressLabel)
+                TextField("Pat Example", text: emailLabelBinding)
                     .formInput("account_server_settings_email_label_label")
                     .autoFormattingDisabled()
                 VStack(spacing: .spacing()) {
-                    EmailProtocolPicker($emailProtocol)
-                    switch emailProtocol {
-                    case .imap:
-                        ServerEditView($imapServer)
-                        ServerEditView($smtpServer)
-                    case .jmap:
-                        ServerEditView($jmapServer)
-                    }
+                    // JMAP setup is hidden until JMAP support is complete; the app sets up IMAP and SMTP accounts.
+                    ServerEditView(imapServerBinding)
+                    ServerEditView(smtpServerBinding)
                 }
                 .padding(.top, density: .compact)
                 .padding(.horizontal, density: .compact)
@@ -113,45 +140,16 @@ struct AccountEditView: View {
                 .presentationDragIndicator(.visible)
         }
         .errorAlert($failure)
-        // TODO: Verify on a device: each assignment below creates a new `Server` with a new `id`, so all three `onChange` handlers fire and the last one to run can replace the account's servers with blank ones.
         .onAppear {
-            jmapServer = account.server(.jmap) ?? Server(.jmap)
-            imapServer = account.server(.imap) ?? Server(.imap)
-            smtpServer = account.server(.smtp) ?? Server(.smtp)
-            emailProtocol = .imap
-            emailAddressLabel = account.emailAddress?.label ?? ""
-            emailAddressValue = account.emailAddress?.value ?? ""
-            name = !account.name.isEmpty ? account.name : emailAddressValue
-        }
-        .onChange(of: jmapServer) {
-            account.servers = [
-                jmapServer
-            ]
-        }
-        .onChange(of: imapServer) {
-            account.servers = [
-                imapServer,
-                smtpServer
-            ]
-        }
-        .onChange(of: smtpServer) {
-            account.servers = [
-                imapServer,
-                smtpServer
-            ]
-        }
-        .onChange(of: emailAddressLabel) {
-            account.identities = [
-                EmailAddress(emailAddressValue, label: emailAddressLabel)
-            ]
-        }
-        .onChange(of: emailAddressValue) {
-            account.identities = [
-                EmailAddress(emailAddressValue, label: emailAddressLabel)
-            ]
-        }
-        .onChange(of: name) {
-            account.name = name
+            if account.server(.imap) == nil {
+                account.servers.append(Server(.imap, connectionSecurity: .tls))
+            }
+            if account.server(.smtp) == nil {
+                account.servers.append(Server(.smtp, connectionSecurity: .startTLS))
+            }
+            if account.name.isEmpty, let address = account.emailAddress?.value {
+                account.name = address
+            }
         }
     }
 }

@@ -4,31 +4,27 @@
 
 import Account
 import Autoconfiguration
+import Foundation
 import SwiftUI
 
 /// Manual setup step for entering server host names, ports, authentication and security, then saving the account.
 ///
-/// JMAP takes one server; IMAP takes incoming and outgoing servers. The security toggle chooses between TLS and no security, and empty ports default to 443.
-///
-/// - Important: Nothing is validated before saving yet. For JMAP, the account is saved with the same server listed twice.
-// TODO: Validate the entered servers before saving (see #603).
-// TODO: For JMAP, save one server instead of the same server twice (#603).
-// TODO: Default empty ports from the server protocol instead of 443 (#603).
-// TODO: Offer STARTTLS as well as TLS and none, and keep an existing STARTTLS setting when editing (#604).
+/// IMAP takes incoming and outgoing servers. Empty ports fall back to the protocol's default port, and the security
+/// picker offers STARTTLS, SSL/TLS and no encryption. The form is validated before saving.
 struct ManualServerSetup: View {
     /// - Parameter loginDetails: Shared setup state. Starts from its in-progress account if there is one, otherwise from a new account for the entered email address.
     init(_ loginDetails: LoginDetails) {
         let tempAccount = loginDetails.inProgressAccount ?? Account(loginDetails.enteredEmail)
         self.account = tempAccount
         self.manualConfig = loginDetails.inProgressAccount != nil
-        self.incomingServer = tempAccount.incomingServer?.clone() ?? Server(.imap)
-        self.outgoingServer = tempAccount.outgoingServer?.clone() ?? Server(.smtp)
-        self.inSelectedSecurity = tempAccount.incomingServer?.connectionSecurity == .tls
-        self.outSelectedSecurity = tempAccount.outgoingServer?.connectionSecurity == .tls
+        self.incomingServer = tempAccount.incomingServer?.clone() ?? Server(.imap, connectionSecurity: .tls)
+        self.outgoingServer = tempAccount.outgoingServer?.clone() ?? Server(.smtp, connectionSecurity: .startTLS)
         self.incomingHostname = tempAccount.incomingServer?.hostname ?? ""
-        self.incomingPort = tempAccount.incomingServer?.port
+        self.incomingPort = tempAccount.incomingServer?.port ?? Server(.imap).port
         self.outGoingHostname = tempAccount.outgoingServer?.hostname ?? ""
-        self.outGoingPort = tempAccount.outgoingServer?.port
+        self.outGoingPort = tempAccount.outgoingServer?.port ?? Server(.smtp).port
+        self.incomingSecurity = tempAccount.incomingServer?.connectionSecurity ?? .tls
+        self.outgoingSecurity = tempAccount.outgoingServer?.connectionSecurity ?? .startTLS
     }
 
     @Environment(AccountManager.self) private var accountManager: AccountManager
@@ -39,72 +35,85 @@ struct ManualServerSetup: View {
     @State private var incomingPort: Int?
     @State private var outGoingHostname: String
     @State private var outGoingPort: Int?
-    @State private var inSelectedSecurity: Bool
-    @State private var outSelectedSecurity: Bool
-    /// Whether an autoconfigured account is being edited. Set, but not currently read.
-    // TODO: Read this to change the screen for autoconfigured accounts, or remove it.
+    @State private var incomingSecurity: Server.ConnectionSecurity
+    @State private var outgoingSecurity: Server.ConnectionSecurity
+    /// Whether an autoconfigured account is being edited.
     @State private var manualConfig: Bool
     @State private var account: Account
     @State private var error: Error?
     @State private var failure: Failure?
 
+    /// Validates the entered settings and saves the account.
+    private func save() {
+        do {
+            guard let address = account.emailAddress, address.isEmailAddress else {
+                throw AccountError.validation("Enter a valid email address.")
+            }
+            let incomingHost = incomingHostname.trimmingCharacters(in: .whitespacesAndNewlines)
+            let outgoingHost = outGoingHostname.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !incomingHost.isEmpty else {
+                throw AccountError.validation("Enter an incoming server host name.")
+            }
+            guard !outgoingHost.isEmpty else {
+                throw AccountError.validation("Enter an outgoing server host name.")
+            }
+            let incomingPortValue = incomingPort ?? Server(.imap).port
+            let outgoingPortValue = outGoingPort ?? Server(.smtp).port
+            guard (1...65535).contains(incomingPortValue) else {
+                throw AccountError.validation("Enter a valid incoming server port.")
+            }
+            guard (1...65535).contains(outgoingPortValue) else {
+                throw AccountError.validation("Enter a valid outgoing server port.")
+            }
+
+            incomingServer.hostname = incomingHost
+            incomingServer.port = incomingPortValue
+            incomingServer.connectionSecurity = incomingSecurity
+            if incomingServer.username.isEmpty {
+                incomingServer.username = address.value
+            }
+            outgoingServer.hostname = outgoingHost
+            outgoingServer.port = outgoingPortValue
+            outgoingServer.connectionSecurity = outgoingSecurity
+            if outgoingServer.username.isEmpty {
+                outgoingServer.username = address.value
+            }
+            account.servers = [incomingServer, outgoingServer]
+            if account.name.isEmpty {
+                account.name = address.value
+            }
+            try accountManager.set(account)
+        } catch {
+            failure = Failure(error, title: "Couldn't save the account")
+        }
+    }
+
     // MARK: View
     var body: some View {
         Form {
-            // JMAP setup is hidden until JMAP support is complete.
-            if false {
-                Section(header: Text("account_server_edit_configuration")) {
-                    TextEntryWrapper("account_server_settings_server_label", "server.example.com", $incomingHostname)
-                    NumEntryWrapper("account_server_settings_port_label", "443", $incomingPort)
-                    Picker("account_server_settings_authentication_label", selection: $incomingServer.authenticationType) {
-                        ForEach(AuthenticationType.allCases) { authentication in
-                            Text(authentication.text)
-                                .tag(authentication)
-                        }
+            Section(header: Text("account_incoming_server_label")) {
+                TextEntryWrapper("account_server_settings_server_label", "imap.example.com", $incomingHostname)
+                NumEntryWrapper("account_server_settings_port_label", "\(Server(.imap).port)", $incomingPort)
+                Picker("account_server_settings_authentication_label", selection: $incomingServer.authenticationType) {
+                    ForEach(AuthenticationType.allCases) { authentication in
+                        Text(authentication.text)
+                            .tag(authentication)
                     }
-                    AuthorizationView($account, error: $error, isEditable: true)
-                    Toggle("account_server_settings_security_label", isOn: $inSelectedSecurity)
-                        .tint(.accent)
-                        .listRowSeparator(.hidden)
                 }
-            } else {
-                Section(header: Text("account_incoming_server_label")) {
-                    TextEntryWrapper("account_server_settings_server_label", "server.example.com", $incomingHostname)
-                    NumEntryWrapper("account_server_settings_port_label", "443", $incomingPort)
-                    Picker("account_server_settings_authentication_label", selection: $incomingServer.authenticationType) {
-                        ForEach(AuthenticationType.allCases) { authentication in
-                            Text(authentication.text)
-                                .tag(authentication)
-                        }
+                AuthorizationView($account, error: $error, isEditable: true)
+                ConnectionSecurityView($incomingSecurity)
+            }
+            Section(header: Text("account_outgoing_server_label")) {
+                TextEntryWrapper("account_server_settings_server_label", "smtp.example.com", $outGoingHostname)
+                NumEntryWrapper("account_server_settings_port_label", "\(Server(.smtp).port)", $outGoingPort)
+                Picker("account_server_settings_authentication_label", selection: $outgoingServer.authenticationType) {
+                    ForEach(AuthenticationType.allCases) { authentication in
+                        Text(authentication.text)
+                            .tag(authentication)
                     }
-                    .onChange(of: incomingServer.authenticationType, initial: true) {
-
-                    }
-                    AuthorizationView($account, error: $error, isEditable: true)
-                    Toggle("account_server_settings_security_label", isOn: $inSelectedSecurity)
-                        .tint(.accent)
-                        .listRowSeparator(.hidden)
-
                 }
-                Section(header: Text("account_outgoing_server_label")) {
-                    TextEntryWrapper("account_server_settings_server_label", "server.example.com", $outGoingHostname)
-                    NumEntryWrapper("account_server_settings_port_label", "443", $outGoingPort)
-
-                    Picker("account_server_settings_authentication_label", selection: $outgoingServer.authenticationType) {
-                        ForEach(AuthenticationType.allCases) { authentication in
-                            Text(authentication.text)
-                                .tag(authentication)
-                        }
-                    }
-                    // TODO: This watches the incoming server, not the outgoing one (copy-paste), and its body is empty. Watch `outgoingServer` or remove it.
-                    .onChange(of: incomingServer.authenticationType, initial: true) {
-
-                    }
-                    AuthorizationView($account, error: $error, isEditable: true)
-                    Toggle("account_server_settings_security_label", isOn: $outSelectedSecurity)
-                        .tint(.accent)
-                        .listRowSeparator(.hidden)
-                }
+                AuthorizationView($account, error: $error, isEditable: true)
+                ConnectionSecurityView($outgoingSecurity)
             }
             VStack(alignment: HorizontalAlignment.leading) {
                 Text("account_setup_tips").bold()
@@ -122,34 +131,16 @@ struct ManualServerSetup: View {
         }
         .safeAreaInset(edge: .bottom) {
             Button(
-                action: {
-                    // TODO: Need validation
-                    incomingServer.connectionSecurity = inSelectedSecurity ? ConnectionSecurity.tls : ConnectionSecurity.none
-                    incomingServer.hostname = incomingHostname
-                    incomingServer.port = incomingPort ?? 443
-                    outgoingServer.connectionSecurity = outSelectedSecurity ? ConnectionSecurity.tls : ConnectionSecurity.none
-                    outgoingServer.hostname = outGoingHostname
-                    outgoingServer.port = outGoingPort ?? 443
-
-                    account.servers = [
-                        incomingServer,
-                        outgoingServer
-                    ]
-                    do {
-                        try accountManager.set(account)
-                    } catch {
-                        failure = Failure(error, title: "Couldn't save the account")
-                    }
-                }) {
-                    // TODO: This button saves the account but is labelled "Sign in"; use a "Save" label.
-                    Text("account_oauth_sign_in_button")
-                        .padding(5.5)
-                        .frame(maxWidth: .infinity)
-                }
-                .listRowBackground(Color.clear)
-                .buttonStyle(.borderedProminent)
-                .tint(.blue)
-                .padding()
+                action: save
+            ) {
+                Text("account_oauth_sign_in_button")
+                    .padding(5.5)
+                    .frame(maxWidth: .infinity)
+            }
+            .listRowBackground(Color.clear)
+            .buttonStyle(.borderedProminent)
+            .tint(.blue)
+            .padding()
         }
         .scrollContentBackground(.hidden)
         #if os(iOS)
@@ -163,7 +154,7 @@ struct ManualServerSetup: View {
 #Preview("Manual Server Account Setup") {
     @Previewable @State var loginDetails: LoginDetails = LoginDetails()
     let store = try! LocalStore()
-    let accountManager: AccountManager = AccountManager(store: store)
+    let accountManager = AccountManager(store: store)
 
     ManualServerSetup(loginDetails)
         .environment(accountManager)

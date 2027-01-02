@@ -12,6 +12,7 @@ import Foundation
 import GRDB
 import EmailAddress
 import IMAP
+import MIME
 
 /// Basically just interfaces with GRDB, mostly adheres to the spec in `Database.md`
 public struct LocalStore {
@@ -59,6 +60,7 @@ extension LocalStore {
     public func deleteAccount(_ id: UUID) throws {
         let _ = try dbQueue.write { db in
             let accountId: String = id.uuidString
+            try EmailAttachmentRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try EmailBodyRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try EmailRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try Account.deleteOne(db, id: id)
@@ -67,6 +69,7 @@ extension LocalStore {
 
     public func deleteAllAccounts() throws {
         let _ = try dbQueue.write { db in
+            try EmailAttachmentRecord.deleteAll(db)
             try EmailBodyRecord.deleteAll(db)
             try EmailRecord.deleteAll(db)
             try Account.deleteAll(db)
@@ -77,6 +80,7 @@ extension LocalStore {
     public func deleteCachedEmails(for accountId: UUID) throws {
         try dbQueue.write { db in
             let accountId: String = accountId.uuidString
+            try EmailAttachmentRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try EmailBodyRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try EmailRecord.filter(Column("accountId") == accountId).deleteAll(db)
         }
@@ -121,16 +125,64 @@ extension LocalStore {
                 try emailRec.save(db)
 
                 if let body = email.body {
+                    // Keep attachment payloads out of the body JSON so large messages don't bloat list reads.
+                    let bodyMetadata = EmailBody(
+                        html: body.html(.none),
+                        text: body.text,
+                        attachments: [],
+                        preview: body.preview
+                    )
                     let bodyRec = EmailBodyRecord(
-                        body: body,
+                        body: bodyMetadata,
                         emailId: email.id,
                         mailbox: mailbox,
                         accountId: accountId
                     )
                     try bodyRec.save(db)
+
+                    let accountKey: String = accountId.uuidString
+                    try EmailAttachmentRecord
+                        .filter(
+                            Column("accountId") == accountKey && Column("mailbox") == mailbox
+                                && Column("emailId") == email.id
+                        )
+                        .deleteAll(db)
+                    for (ordinal, attachment) in body.attachments.enumerated() {
+                        let record = EmailAttachmentRecord(
+                            attachment,
+                            accountId: accountId,
+                            mailbox: mailbox,
+                            emailId: email.id,
+                            ordinal: ordinal
+                        )
+                        try record.insert(db)
+                    }
                 }
             }
         }
+    }
+
+    private func loadBody(db: Database, accountId: UUID, mailbox: String, emailId: String) throws -> EmailBody? {
+        let accountKey: String = accountId.uuidString
+        guard let body = try EmailBodyRecord
+            .filter(
+                Column("accountId") == accountKey && Column("mailbox") == mailbox
+                    && Column("emailId") == emailId
+            )
+            .fetchOne(db)?.body
+        else {
+            return nil
+        }
+        let attachments: [EmailAttachment] = try EmailAttachmentRecord
+            .filter(
+                Column("accountId") == accountKey && Column("mailbox") == mailbox
+                    && Column("emailId") == emailId
+            )
+            .order(Column("ordinal"))
+            .fetchAll(db)
+            .map { $0.attachment }
+        let resolved: [EmailAttachment] = attachments.isEmpty ? body.attachments : attachments
+        return EmailBody(html: body.html(.none), text: body.text, attachments: resolved, preview: body.preview)
     }
 
     /// Loads one cached message, including its body when it has already been fetched.
@@ -153,17 +205,12 @@ extension LocalStore {
             }
 
             guard let record = try request.fetchOne(db) else { return nil }
-
-            let body =
-                try EmailBodyRecord
-                .filter(
-                    Column("accountId") == accountId.uuidString
-                        && Column("mailbox") == mailbox
-                        && Column("emailId") == record.id
-                )
-                .fetchOne(db)?
-                .body
-
+            let body: EmailBody? = try loadBody(
+                db: db,
+                accountId: accountId,
+                mailbox: mailbox,
+                emailId: record.id
+            )
             return record.toEmail(body: body)
         }
     }
@@ -174,6 +221,12 @@ extension LocalStore {
         try dbQueue.write { db in
             let accountId: String = accountId.uuidString
             for id in ids {
+                try EmailAttachmentRecord
+                    .filter(
+                        Column("accountId") == accountId && Column("mailbox") == mailbox
+                            && Column("emailId") == id
+                    )
+                    .deleteAll(db)
                 try EmailBodyRecord
                     .filter(
                         Column("accountId") == accountId && Column("mailbox") == mailbox
@@ -194,6 +247,9 @@ extension LocalStore {
     public func deleteEmails(in mailbox: String, accountId: UUID) throws {
         try dbQueue.write { db in
             let accountId: String = accountId.uuidString
+            try EmailAttachmentRecord
+                .filter(Column("accountId") == accountId && Column("mailbox") == mailbox)
+                .deleteAll(db)
             try EmailBodyRecord
                 .filter(Column("accountId") == accountId && Column("mailbox") == mailbox)
                 .deleteAll(db)
@@ -336,6 +392,44 @@ public struct EmailBodyRecord: Codable, FetchableRecord, PersistableRecord {
     }
 }
 
+/// An attachment payload stored separately from the body metadata.
+public struct EmailAttachmentRecord: Codable, FetchableRecord, PersistableRecord {
+    let accountId: String
+    let mailbox: String
+    let emailId: String
+    let ordinal: Int
+    let contentType: ContentType
+    let contentDisposition: ContentDisposition
+    let contentID: ContentID?
+    let data: Data
+
+    init(
+        _ attachment: EmailAttachment,
+        accountId: UUID,
+        mailbox: String,
+        emailId: String,
+        ordinal: Int
+    ) {
+        self.accountId = accountId.uuidString
+        self.mailbox = mailbox
+        self.emailId = emailId
+        self.ordinal = ordinal
+        self.contentType = attachment.contentType
+        self.contentDisposition = attachment.contentDisposition
+        self.contentID = attachment.contentID
+        self.data = attachment.data
+    }
+
+    var attachment: EmailAttachment {
+        EmailAttachment(
+            data: data,
+            contentType: contentType,
+            contentDisposition: contentDisposition,
+            contentID: contentID
+        )
+    }
+}
+
 private struct LocalStoreMigrator {
     private var migrator = DatabaseMigrator()
 
@@ -464,6 +558,33 @@ private struct LocalStoreMigrator {
                         onDelete: .cascade
                     )
                 }
+            })
+
+        migrator.registerMigration(
+            "Add attachment blob cache and listing indexes",
+            migrate: { db in
+                try db.create(table: "emailAttachmentRecord") { t in
+                    t.column("accountId").notNull()
+                    t.column("mailbox").notNull()
+                    t.column("emailId").notNull()
+                    t.column("ordinal").notNull()
+                    t.column("contentType").notNull()
+                    t.column("contentDisposition").notNull()
+                    t.column("contentID")
+                    t.column("data").notNull()
+                    t.primaryKey(["accountId", "mailbox", "emailId", "ordinal"])
+                    t.foreignKey(
+                        ["accountId", "mailbox", "emailId"],
+                        references: "emailRecord",
+                        columns: ["accountId", "mailbox", "id"],
+                        onDelete: .cascade
+                    )
+                }
+                try db.create(
+                    index: "emailRecord_by_account_mailbox_received",
+                    on: "emailRecord",
+                    columns: ["accountId", "mailbox", "received"]
+                )
             })
     }
 

@@ -15,6 +15,7 @@ public struct Header: CustomStringConvertible, Equatable, Hashable, RawRepresent
     /// Prepared header names for standard MIME headers
     public enum Name: String, CustomStringConvertible, Hashable, Sendable {
         case contentDisposition = "Content-Disposition"
+        case contentID = "Content-ID"
         case contentTransferEncoding = "Content-Transfer-Encoding"
         case contentType = "Content-Type"
         case mimeVersion = "MIME-Version"

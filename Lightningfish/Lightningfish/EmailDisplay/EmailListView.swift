@@ -52,14 +52,20 @@ struct EmailListView: View {
     #endif
     @State var failure: Failure?
 
-    /// Server copies of drafts already represented by a local draft row are hidden so each draft appears once.
+    /// Server copies already represented by an explicit local draft server locator are hidden.
     private var deduplicatedEmails: [Email] {
         guard isDraftsMailbox, !localDrafts.isEmpty else { return emails }
-        let localDraftIDs: Set<String> = Set(localDrafts.map { $0.record.id.lowercased() })
         return emails.filter { email in
-            !email.messageID.contains { messageID in
-                let normalized = messageID.lowercased()
-                return localDraftIDs.contains { normalized.contains($0) }
+            !localDrafts.contains { stored in
+                let record = stored.record
+                guard record.serverMailbox == (email.mailboxName ?? session.selectedMailbox?.name),
+                    let serverUID = record.serverUID,
+                    let uid = email.uid?.rawValue
+                else { return false }
+                if let validity = record.uidValidity, let emailValidity = email.uidValidity.map({ UInt32($0) }) {
+                    return validity == emailValidity && serverUID == uid
+                }
+                return serverUID == uid
             }
         }
     }
@@ -232,7 +238,7 @@ struct EmailListView: View {
                         .progressViewStyle(.circular)
                         .accessibilityHidden(showDrawer)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if emails.isEmpty {
+                } else if emails.isEmpty && localDrafts.isEmpty {
                     VStack {
                         Text("empty_inbox")
                             .padding(.bottom, 5)
@@ -263,7 +269,11 @@ struct EmailListView: View {
                                     NavigationLink {
                                         ComposeView(draftID: stored.draftID)
                                     } label: {
-                                        LocalDraftRow(draft: stored.draft, syncState: stored.record.syncState)
+                                        LocalDraftRow(
+                                            draft: stored.draft,
+                                            syncState: stored.record.syncState,
+                                            lastError: stored.record.lastError
+                                        )
                                     }
                                     .listRowSeparator(.hidden)
                                     .navigationLinkIndicatorVisibility(.hidden)
@@ -284,7 +294,7 @@ struct EmailListView: View {
                                     }
                                 }
                             }
-                            if groupThreads && !isEditing {
+                            if groupThreads && !isEditing && !isDraftsMailbox {
                                 ForEach(threads) { thread in
                                     NavigationLink {
                                         ThreadView(thread)
@@ -299,7 +309,11 @@ struct EmailListView: View {
                             } else {
                                 ForEach(sortedEmails, id: \.id) { email in
                                     NavigationLink {
-                                        ReadEmailView(email)
+                                        if isDraftsMailbox, let accountID = session.selectedAccount?.id {
+                                            ServerDraftComposeLoader(email: email, accountID: accountID)
+                                        } else {
+                                            ReadEmailView(email)
+                                        }
                                     } label: {
                                         EmailCellView(email: email)
                                     }
@@ -546,6 +560,7 @@ private struct SearchResultRow: View {
 private struct LocalDraftRow: View {
     let draft: EmailDraft
     let syncState: DraftSyncState
+    let lastError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -559,6 +574,12 @@ private struct LocalDraftRow: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
+            }
+            if let lastError, syncState != .synced {
+                Text(lastError)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
             }
             Text(draft.subject.isEmpty ? "(No subject)" : draft.subject)
                 .lineLimit(1)

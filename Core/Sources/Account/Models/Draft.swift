@@ -72,6 +72,8 @@ public struct DraftRecord: Codable, Identifiable, FetchableRecord, PersistableRe
     public var serverMailbox: String?
     public var serverUID: UInt32?
     public var uidValidity: UInt32?
+    public var serverMessageID: String?
+    public var lastError: String?
     public var jmapDraftID: String?
     public var content: DraftContent
 
@@ -85,6 +87,8 @@ public struct DraftRecord: Codable, Identifiable, FetchableRecord, PersistableRe
         self.serverMailbox = nil
         self.serverUID = nil
         self.uidValidity = nil
+        self.serverMessageID = nil
+        self.lastError = nil
         self.jmapDraftID = nil
         self.content = content
     }
@@ -174,7 +178,7 @@ public final class DraftManager {
 
     /// Lists drafts for an account, newest first.
     public func listDrafts(accountID: UUID) throws -> [StoredDraft] {
-        try store.loadDrafts(accountId: accountID).compactMap { record in
+        try store.loadDrafts(accountId: accountID).filter { $0.syncState != .deleted }.compactMap { record in
             guard let id = UUID(uuidString: record.id) else { return nil }
             let attachments: [EmailAttachment] = try store.loadDraftAttachments(id: id, accountId: accountID)
             return StoredDraft(
@@ -189,6 +193,11 @@ public final class DraftManager {
         try store.deleteDraft(id: id, accountId: accountID)
     }
 
+    /// All draft records, including pending deletions.
+    public func allRecords(accountID: UUID) throws -> [DraftRecord] {
+        try store.loadDrafts(accountId: accountID)
+    }
+
     /// Updates a draft's server synchronization details.
     public func updateSyncState(
         id: UUID,
@@ -197,6 +206,8 @@ public final class DraftManager {
         serverMailbox: String?,
         serverUID: UInt32?,
         uidValidity: UInt32?,
+        serverMessageID: String? = nil,
+        lastError: String? = nil,
         jmapDraftID: String? = nil
     ) throws {
         guard var record = try store.loadDraft(id: id, accountId: accountID) else { return }
@@ -204,7 +215,19 @@ public final class DraftManager {
         record.serverMailbox = serverMailbox
         record.serverUID = serverUID
         record.uidValidity = uidValidity
+        if let serverMessageID { record.serverMessageID = serverMessageID }
+        record.lastError = lastError
         if let jmapDraftID { record.jmapDraftID = jmapDraftID }
+        try store.updateDraft(record)
+    }
+
+    /// Records a draft synchronization failure without discarding local edits.
+    public func markError(id: UUID, accountID: UUID, error: String) throws {
+        guard var record = try store.loadDraft(id: id, accountId: accountID) else { return }
+        record.lastError = error
+        if record.syncState == .synced || record.syncState == .localOnly {
+            record.syncState = .dirty
+        }
         try store.updateDraft(record)
     }
 }

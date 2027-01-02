@@ -113,6 +113,12 @@ public final class MailboxManager {
     /// Page 0 replaces the mailbox's list with the newest page; later pages add the next older page without
     /// duplicating messages already loaded. Returns the complete list loaded so far.
     public func loadEmails(in mailbox: Mailbox, page: Int = 0) async throws -> [Email] {
+        if mailbox.id.hasPrefix("local-drafts-") {
+            syncStatus = .upToDate
+            self.emails[mailbox.name] = []
+            self.hasMore[mailbox.name] = false
+            return []
+        }
         let result: Account.EmailPage
         do {
             syncStatus = .syncing
@@ -432,18 +438,26 @@ public final class MailboxManager {
         try await refreshMailboxes()
     }
 
+    private func addingLocalDraftsMailboxIfNeeded(_ list: [Mailbox]) -> [Mailbox] {
+        guard !list.contains(where: { $0.role == .drafts }) else { return list }
+        return list + [
+            Mailbox("Drafts", role: .drafts, isSubscribed: true, id: "local-drafts-\(account.id.uuidString)")
+        ]
+    }
+
     /// Refresh the list of mailboxes from the server, then rebuild the folder tree.
     public func refreshMailboxes() async throws {
         do {
-            mailboxes = try await account.mailboxes(previous: mailboxes)
+            let fetched: [Mailbox] = try await account.mailboxes(previous: mailboxes)
+            mailboxes = addingLocalDraftsMailboxIfNeeded(fetched)
             try? store.saveMailboxes(mailboxes, accountId: account.id)
             await folderManager.refreshFolders(mailboxes: mailboxes)
             syncStatus = .upToDate
         } catch {
             let cached: [Mailbox] = (try? store.loadMailboxes(accountId: account.id)) ?? []
             if !cached.isEmpty {
-                mailboxes = cached
-                await folderManager.refreshFolders(mailboxes: cached)
+                mailboxes = addingLocalDraftsMailboxIfNeeded(cached)
+                await folderManager.refreshFolders(mailboxes: mailboxes)
                 syncStatus = .offline
                 return
             }

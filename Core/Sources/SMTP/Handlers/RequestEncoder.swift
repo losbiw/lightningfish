@@ -83,7 +83,9 @@ struct RequestEncoder: MessageToByteEncoder {
             out.writeString("Date: \(email.date.rfc822Format())\(crlf)")
             out.writeString("Message-ID: \(email.messageID)\(crlf)")
             out.writeString("Subject: \(headerText(email.subject))\(crlf)")
-            out.writeString("MIME-Version: 1.0\(crlf)")
+            if !email.body.headers.contains(where: { $0.name == .mimeVersion }) {
+                out.writeString("MIME-Version: 1.0\(crlf)")
+            }
             out.writeBytes(email.body.rawValue.dotStuffed())
             out.writeString("\(crlf).")
         case .quit:

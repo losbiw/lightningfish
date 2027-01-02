@@ -71,6 +71,9 @@ public struct Part: CustomStringConvertible, Hashable, RawRepresentable, Sendabl
         if let contentDisposition {
             headers.append(try! Header(.contentDisposition, "\(contentDisposition)"))
         }
+        if let contentID {
+            headers.append(try! Header(.contentID, "\(contentID)"))
+        }
         if let contentTransferEncoding {
             headers.append(try! Header(.contentTransferEncoding, "\(contentTransferEncoding)"))
         }

@@ -343,6 +343,27 @@ extension Account {
         }
     }
 
+    // Serialize multi-command draft operations per account so mailbox selection cannot interleave.
+    private static let draftLocks = Mutex<[UUID: AccountDraftLock]>([:])
+
+    func withDraftOperationLock<T: Sendable>(_ operation: @Sendable () async throws -> T) async rethrows -> T {
+        let lock: AccountDraftLock = Self.draftLocks.withLock { locks in
+            if let existing = locks[id] { return existing }
+            let lock = AccountDraftLock()
+            locks[id] = lock
+            return lock
+        }
+        await lock.lock()
+        do {
+            let result = try await operation()
+            await lock.unlock()
+            return result
+        } catch {
+            await lock.unlock()
+            throw error
+        }
+    }
+
     // Share existing IMAP and JMAP clients associated with an account.
     private static let clients = Mutex<[UUID: ClientBox]>([:])
 
@@ -360,6 +381,30 @@ extension Account {
 
     private static func removeCachedClient(for id: UUID) {
         clients.withLock { $0[id] = nil }
+    }
+}
+
+/// A small async FIFO mutex used to serialize an account's multi-command draft operations.
+actor AccountDraftLock {
+    private var busy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func lock() async {
+        if !busy {
+            busy = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    func unlock() {
+        if waiters.isEmpty {
+            busy = false
+        } else {
+            waiters.removeFirst().resume()
+        }
     }
 }
 

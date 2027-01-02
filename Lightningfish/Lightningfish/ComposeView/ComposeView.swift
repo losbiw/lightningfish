@@ -144,6 +144,74 @@ struct ComposeView: View {
     }
 }
 
+/// Loads a server Drafts message and opens it in the editor as a synced local draft.
+struct ServerDraftComposeLoader: View {
+    @Environment(SessionManager.self) private var session: SessionManager
+    let email: Email
+    let accountID: UUID
+    @State private var draftID: UUID?
+    @State private var failure: Failure?
+
+    private func prepare() async {
+        let mailboxName: String = email.mailboxName
+            ?? session.mailboxManagers.first(where: { $0.account.id == accountID })?.mailbox("Drafts")?.name
+            ?? "Drafts"
+        if let existing = (try? session.draftManager.listDrafts(accountID: accountID))?.first(where: { stored in
+            let record = stored.record
+            if let serverUID = record.serverUID, let uid = email.uid?.rawValue,
+                record.serverMailbox == mailboxName, serverUID == uid
+            {
+                if let validity = record.uidValidity, let emailValidity = email.uidValidity.map({ UInt32($0) }) {
+                    return validity == emailValidity
+                }
+                return true
+            }
+            if let messageID = record.serverMessageID, email.messageID.contains(messageID) {
+                return true
+            }
+            return false
+        }) {
+            draftID = existing.draftID
+            return
+        }
+
+        var full: Email = email
+        if email.body == nil, let uid = email.uid {
+            full = (try? await session.emailWithBody(for: uid, accountID: accountID, mailboxName: mailboxName)) ?? email
+        }
+        do {
+            let draft = EmailDraft(existingDraft: full, accountID: accountID)
+            let id = try session.saveDraft(draft, accountID: accountID)
+            try session.draftManager.updateSyncState(
+                id: id,
+                accountID: accountID,
+                syncState: .synced,
+                serverMailbox: mailboxName,
+                serverUID: email.uid?.rawValue,
+                uidValidity: email.uidValidity.map { UInt32($0) },
+                serverMessageID: email.messageID.first,
+                lastError: nil
+            )
+            draftID = id
+        } catch {
+            failure = Failure(error, title: "Couldn't open the draft")
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let draftID {
+                ComposeView(draftID: draftID)
+            } else if let failure {
+                ContentUnavailableView(failure.title, systemImage: "exclamationmark.triangle", description: Text(failure.message))
+            } else {
+                ProgressView()
+            }
+        }
+        .task { await prepare() }
+    }
+}
+
 /// Extends `ToolbarItemPlacement` to modify the default positioning for toolar items.
 private extension ToolbarItemPlacement {
     static var trailing: Self {

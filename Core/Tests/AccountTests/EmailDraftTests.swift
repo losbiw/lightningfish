@@ -60,6 +60,46 @@ struct EmailDraftTests {
         #expect(raw.contains("References: <root@example.com> <parent@example.com>"))
     }
 
+    @Test func existingDraftInitializer_preservesDraftContentWithoutReplyHeaders() {
+        let email = Email(
+            from: [EmailAddress("me@example.com")],
+            replyTo: [EmailAddress("reply@example.com")],
+            to: [EmailAddress("you@example.com")],
+            cc: [EmailAddress("cc@example.com")],
+            messageID: ["<original@example.com>"],
+            subject: "Draft subject",
+            body: EmailBody(html: "<p>Body</p>", text: "Body")
+        )
+        let draft = EmailDraft(existingDraft: email, accountID: UUID())
+        #expect(draft.to.map(\.value) == ["you@example.com"])
+        #expect(draft.cc.map(\.value) == ["cc@example.com"])
+        #expect(draft.replyTo.map(\.value) == ["reply@example.com"])
+        #expect(draft.subject == "Draft subject")
+        #expect(draft.htmlBody == "<p>Body</p>")
+        #expect(draft.inReplyTo.isEmpty)
+        #expect(draft.references.isEmpty)
+    }
+
+    @Test func mimeMessageData_writesSingleMIMEVersionAndPreservesContentID() throws {
+        let attachment = EmailAttachment(
+            data: Data("image".utf8),
+            contentType: .image("png"),
+            contentDisposition: .inline(.init(filename: "image.png", size: 5)),
+            contentID: "cid-1"
+        )
+        let draft = EmailDraft(
+            to: ["recipient@example.com"],
+            subject: "HTML",
+            htmlBody: "<p>Hello</p>",
+            attachments: [attachment],
+            draftID: UUID()
+        )
+        let raw = String(decoding: try draft.mimeMessageData(sender: "me@example.com"), as: UTF8.self)
+        #expect(raw.components(separatedBy: "MIME-Version: 1.0").count - 1 == 1)
+        #expect(raw.contains("Content-ID: cid-1"))
+        #expect(try draft.mimeBody().part.parts.last?.contentID == "cid-1")
+    }
+
     @Test func smtpServerInit_supportsOAuthAndImplicitTLS() throws {
         let server: Server = Server(
             .smtp,

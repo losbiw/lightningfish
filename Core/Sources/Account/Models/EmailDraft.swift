@@ -57,6 +57,22 @@ public struct EmailDraft: Equatable, Sendable {
         self.draftID = draftID
     }
 
+    /// Creates an editable draft from a server Drafts message without adding reply/forward headers.
+    public init(existingDraft email: Email, accountID: UUID? = nil) {
+        self.init(
+            accountID: accountID,
+            from: email.from.first?.addresses.first ?? EmailAddress(""),
+            to: email.to.flatMap(\.addresses),
+            cc: email.cc.flatMap(\.addresses),
+            bcc: email.bcc.flatMap(\.addresses),
+            replyTo: email.replyTo.flatMap(\.addresses),
+            subject: email.subject ?? "",
+            htmlBody: email.body?.html(.none) ?? EmailDraft.htmlEscaped(email.body?.text ?? ""),
+            plainTextBody: email.body?.text,
+            attachments: email.body?.attachments ?? []
+        )
+    }
+
     /// Creates a draft pre-populated from an existing message, for replying or forwarding.
     public init(_ email: Email) {
         self.init(
@@ -157,8 +173,11 @@ public struct EmailDraft: Equatable, Sendable {
         if let first = inReplyTo.first { appendHeader("In-Reply-To", first) }
         if !references.isEmpty { appendHeader("References", references.joined(separator: " ")) }
         appendHeader("Subject", subject)
-        data.append(Data("MIME-Version: 1.0\r\n".utf8))
-        data.append(try mimeBody().rawValue)
+        let body = try mimeBody()
+        if !body.headers.contains(where: { $0.name == .mimeVersion }) {
+            appendHeader("MIME-Version", "1.0")
+        }
+        data.append(body.rawValue)
         return data
     }
 
@@ -228,6 +247,54 @@ extension Account {
 
     /// Appends a draft to a server Drafts mailbox, returning the server's locator when it reports one.
     public func appendDraft(_ draft: EmailDraft, to mailbox: Mailbox) async throws -> (uidValidity: UIDValidity?, uid: UID?) {
+        try await withDraftOperationLock {
+            try await appendDraftUnlocked(draft, to: mailbox)
+        }
+    }
+
+    /// Appends a new revision, then removes the previous copy and any other copies with the same stable Message-ID.
+    ///
+    /// The old UID is only deleted when its stored UIDVALIDITY still matches the mailbox. All multi-command work runs
+    /// inside the account's draft-operation lock so a concurrent mailbox selection cannot interleave.
+    public func replaceServerDraft(
+        _ draft: EmailDraft,
+        in mailbox: Mailbox,
+        oldUID: UID?,
+        oldUIDValidity: UIDValidity?,
+        messageID: String
+    ) async throws -> (uidValidity: UIDValidity?, uid: UID?) {
+        try await withDraftOperationLock {
+            let result = try await appendDraftUnlocked(draft, to: mailbox)
+            try await reconcileServerDraftCopies(
+                messageID: messageID,
+                in: mailbox,
+                keeping: result.uid,
+                oldUID: oldUID,
+                oldUIDValidity: oldUIDValidity
+            )
+            return result
+        }
+    }
+
+    /// Deletes the server copy of a draft, verifying UIDVALIDITY before using its UID.
+    public func deleteServerDraft(
+        messageID: String?,
+        in mailbox: Mailbox,
+        uid: UID?,
+        uidValidity: UIDValidity?
+    ) async throws {
+        try await withDraftOperationLock {
+            try await reconcileServerDraftCopies(
+                messageID: messageID,
+                in: mailbox,
+                keeping: nil,
+                oldUID: uid,
+                oldUIDValidity: uidValidity
+            )
+        }
+    }
+
+    private func appendDraftUnlocked(_ draft: EmailDraft, to mailbox: Mailbox) async throws -> (uidValidity: UIDValidity?, uid: UID?) {
         switch emailProtocol {
         case .imap:
             guard let sender: EmailAddress = draft.from.isEmailAddress ? draft.from : emailAddress else {
@@ -243,14 +310,40 @@ extension Account {
             var uid: UID? = result.uid
             if uid == nil {
                 // Servers without UIDPLUS don't report APPENDUID; find the appended copy by its stable Message-ID.
-                _ = try? await client.select(mailbox: IMAP.Mailbox.Name(mailbox.name))
-                if let matches: [UID] = try? await client.search(header: "Message-ID", value: draft.messageID(sender: sender)) {
-                    uid = matches.max { $0.rawValue < $1.rawValue }
-                }
+                _ = try await client.select(mailbox: IMAP.Mailbox.Name(mailbox.name))
+                let matches: [UID] = try await client.search(header: "Message-ID", value: draft.messageID(sender: sender))
+                uid = matches.max { $0.rawValue < $1.rawValue }
             }
             return (result.uidValidity, uid)
         case .jmap:
             throw AccountError.emailAddressNotSupported
         }
+    }
+
+    private func reconcileServerDraftCopies(
+        messageID: String?,
+        in mailbox: Mailbox,
+        keeping keptUID: UID?,
+        oldUID: UID?,
+        oldUIDValidity: UIDValidity?
+    ) async throws {
+        guard emailProtocol == .imap else { throw AccountError.emailAddressNotSupported }
+        let client: IMAPClient = try await imapClient
+        let status: IMAP.Mailbox.Status = try await client.select(mailbox: IMAP.Mailbox.Name(mailbox.name))
+        var toDelete: Set<UID> = []
+
+        if let oldUID, oldUID != keptUID, oldUIDValidity == nil || oldUIDValidity == status.uidValidity {
+            toDelete.insert(oldUID)
+        }
+        if let messageID, !messageID.isEmpty,
+            let matches: [UID] = try? await client.search(header: "Message-ID", value: messageID)
+        {
+            for uid in matches where uid != keptUID {
+                toDelete.insert(uid)
+            }
+        }
+        guard !toDelete.isEmpty else { return }
+        try await client.store(flags: [.deleted], operation: .add, for: Array(toDelete))
+        try await client.expunge()
     }
 }

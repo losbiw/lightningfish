@@ -1087,6 +1087,15 @@ private struct LocalStoreMigrator {
             })
 
         migrator.registerMigration(
+            "Add draft server metadata",
+            migrate: { db in
+                try db.alter(table: "draftRecord") { t in
+                    t.add(column: "serverMessageID")
+                    t.add(column: "lastError")
+                }
+            })
+
+        migrator.registerMigration(
             "Create local email search index",
             migrate: { db in
                 try db.execute(

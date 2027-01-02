@@ -72,10 +72,12 @@ public actor SyncEngine {
                     let attachments = try store.loadDraftAttachments(id: draftID, accountId: account.id)
                     let draft = record.content.draft(accountID: account.id, draftID: draftID, attachments: attachments)
                     try await account.send(draft)
-                    if let uid = record.serverUID, let mailboxName = record.serverMailbox {
-                        try? await account.delete(
-                            [Email(uid: UID(rawValue: uid), mailboxName: mailboxName, id: "\(record.id)-old")],
-                            in: Mailbox(mailboxName)
+                    if let mailboxName = record.serverMailbox {
+                        try await account.deleteServerDraft(
+                            messageID: record.serverMessageID,
+                            in: Mailbox(mailboxName),
+                            uid: record.serverUID.map { UID(rawValue: $0) },
+                            uidValidity: record.uidValidity.flatMap { UIDValidity(exactly: $0) }
                         )
                     }
                     try store.deleteDraft(id: draftID, accountId: account.id)

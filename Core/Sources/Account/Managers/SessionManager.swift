@@ -117,10 +117,22 @@ public final class SessionManager {
         return manager.syncStatus
     }
 
-    /// Flush queued offline operations and run any enabled offline downloads.
+    /// Flush queued offline operations, retry unsynced drafts, and run any enabled offline downloads.
     public func syncPendingAndOffline() async {
         for account in accountManager.allAccounts {
             await SyncEngine.shared.sync(account: account, store: store)
+            let drafts: [DraftRecord] = (try? draftManager.allRecords(accountID: account.id)) ?? []
+            for record in drafts {
+                guard let id = UUID(uuidString: record.id) else { continue }
+                switch record.syncState {
+                case .deleted:
+                    await cleanupDeletedDraft(record, account: account)
+                case .localOnly, .dirty:
+                    try? await syncDraftToServer(id: id, accountID: account.id)
+                case .synced:
+                    break
+                }
+            }
         }
     }
 
@@ -267,45 +279,115 @@ public final class SessionManager {
         guard let draftsMailbox = manager.mailboxes.first(where: { $0.role == .drafts })
             ?? manager.mailboxes.first(where: { $0.name.localizedCaseInsensitiveContains("draft") })
         else {
-            return  // Keep the draft local-only when the server has no Drafts mailbox.
-        }
-        let syncedRevision: Int = stored.record.revision
-        let result = try await account.appendDraft(stored.draft, to: draftsMailbox)
-        // The draft may have been sent or discarded while the append was in flight.
-        guard let current = try draftManager.load(id: id, accountID: accountID) else {
-            if let uid = result.uid {
-                let appended = Email(uid: uid, mailboxName: draftsMailbox.name, id: "\(stored.record.id)-new")
-                try? await account.delete([appended], in: Mailbox(draftsMailbox.name))
-            }
+            try? draftManager.markError(id: id, accountID: accountID, error: "No Drafts mailbox was found on this account.")
             return
         }
-        if let oldUID = stored.record.serverUID, let oldMailbox = stored.record.serverMailbox {
-            let old = Email(uid: UID(rawValue: oldUID), mailboxName: oldMailbox, id: "\(stored.record.id)-old")
-            try? await account.delete([old], in: Mailbox(oldMailbox))
+        let sender: EmailAddress = stored.draft.from.isEmailAddress
+            ? stored.draft.from
+            : (account.emailAddress ?? EmailAddress(""))
+        let messageID: String = stored.draft.messageID(sender: sender)
+        let syncedRevision: Int = stored.record.revision
+        do {
+            let result = try await account.replaceServerDraft(
+                stored.draft,
+                in: draftsMailbox,
+                oldUID: stored.record.serverUID.map { UID(rawValue: $0) },
+                oldUIDValidity: stored.record.uidValidity.flatMap { UIDValidity(exactly: $0) },
+                messageID: messageID
+            )
+            // The draft may have been sent or discarded while the append was in flight.
+            guard let current = try draftManager.load(id: id, accountID: accountID) else {
+                try? await account.deleteServerDraft(
+                    messageID: messageID,
+                    in: draftsMailbox,
+                    uid: result.uid,
+                    uidValidity: result.uidValidity
+                )
+                return
+            }
+            if current.record.syncState == .deleted {
+                try? await account.deleteServerDraft(
+                    messageID: messageID,
+                    in: draftsMailbox,
+                    uid: result.uid,
+                    uidValidity: result.uidValidity
+                )
+                try? draftManager.delete(id: id, accountID: accountID)
+                return
+            }
+            // If the draft changed while appending, keep it dirty so the coalesced run uploads the newer revision.
+            let syncState: DraftSyncState = current.record.revision == syncedRevision ? .synced : .dirty
+            try draftManager.updateSyncState(
+                id: id,
+                accountID: accountID,
+                syncState: syncState,
+                serverMailbox: draftsMailbox.name,
+                serverUID: result.uid?.rawValue,
+                uidValidity: result.uidValidity.map { UInt32($0) },
+                serverMessageID: messageID,
+                lastError: nil
+            )
+        } catch {
+            try? draftManager.markError(id: id, accountID: accountID, error: "\(error)")
+            throw error
         }
-        // If the draft changed while appending, keep it dirty so the coalesced run uploads the newer revision.
-        let syncState: DraftSyncState = current.record.revision == syncedRevision ? .synced : .dirty
+    }
+
+    private func cleanupDeletedDraft(_ record: DraftRecord, account: Account) async {
+        guard let id = UUID(uuidString: record.id) else { return }
+        if let mailboxName = record.serverMailbox,
+            record.serverUID != nil || record.serverMessageID != nil
+        {
+            do {
+                try await account.deleteServerDraft(
+                    messageID: record.serverMessageID,
+                    in: Mailbox(mailboxName),
+                    uid: record.serverUID.map { UID(rawValue: $0) },
+                    uidValidity: record.uidValidity.flatMap { UIDValidity(exactly: $0) }
+                )
+            } catch {
+                try? draftManager.markError(id: id, accountID: account.id, error: "\(error)")
+                return
+            }
+        }
+        try? draftManager.delete(id: id, accountID: account.id)
+    }
+
+    /// Deletes a local draft and queues/executes cleanup of its server copy.
+    public func deleteDraft(id: UUID, accountID: UUID) async throws {
+        guard let stored = try draftManager.load(id: id, accountID: accountID) else { return }
+        let record = stored.record
+        guard let account = accountManager.account(for: accountID),
+            record.serverMailbox != nil,
+            record.serverUID != nil || record.serverMessageID != nil
+        else {
+            try draftManager.delete(id: id, accountID: accountID)
+            return
+        }
         try draftManager.updateSyncState(
             id: id,
             accountID: accountID,
-            syncState: syncState,
-            serverMailbox: draftsMailbox.name,
-            serverUID: result.uid?.rawValue,
-            uidValidity: result.uidValidity.map { UInt32($0) }
+            syncState: .deleted,
+            serverMailbox: record.serverMailbox,
+            serverUID: record.serverUID,
+            uidValidity: record.uidValidity,
+            serverMessageID: record.serverMessageID,
+            lastError: nil
         )
-    }
-
-    /// Deletes a local draft and its server copy, if one exists.
-    public func deleteDraft(id: UUID, accountID: UUID) async throws {
-        let record = try draftManager.load(id: id, accountID: accountID)?.record
+        if let mailboxName = record.serverMailbox {
+            do {
+                try await account.deleteServerDraft(
+                    messageID: record.serverMessageID,
+                    in: Mailbox(mailboxName),
+                    uid: record.serverUID.map { UID(rawValue: $0) },
+                    uidValidity: record.uidValidity.flatMap { UIDValidity(exactly: $0) }
+                )
+            } catch {
+                try? draftManager.markError(id: id, accountID: accountID, error: "\(error)")
+                throw error
+            }
+        }
         try draftManager.delete(id: id, accountID: accountID)
-        guard let record,
-            let uid = record.serverUID,
-            let mailboxName = record.serverMailbox,
-            let account = accountManager.account(for: accountID)
-        else { return }
-        let email = Email(uid: UID(rawValue: uid), mailboxName: mailboxName, id: "\(record.id)-old")
-        try? await account.delete([email], in: Mailbox(mailboxName))
     }
 
     /// Creates a folder on an account, optionally inside a parent folder.

@@ -13,19 +13,21 @@ struct App: SwiftUI.App {
     @State private var featureFlags: FeatureFlags = FeatureFlags(distribution: .current)
     @State private var networkMonitor: NetworkMonitor = NetworkMonitor()
     @State private var failure: Failure?
+    @State private var storageFailure: Failure?
 
     init() {
         OAuth2.configurations = OAuth2.Configuration.allCases
 
         let store: LocalStore
         var failure: Failure?
+        var storageFailure: Failure?
 
         do {
             store = try LocalStore()
         } catch {
-            // Without the on-disk database the app can still run, and report why nothing is stored.
+            // Keep the view hierarchy constructible, but block normal use so data can't appear to persist silently.
             store = try! LocalStore(dbPath: ":memory:")
-            failure = Failure(error, title: "Local storage is unavailable")
+            storageFailure = Failure(error, title: "Local storage is unavailable")
         }
 
         let accountManager = AccountManager(store: store)
@@ -48,22 +50,27 @@ struct App: SwiftUI.App {
         self.accountManager = accountManager
         self.session = session
         self.failure = failure
+        self.storageFailure = storageFailure
     }
 
     // MARK: App
     var body: some Scene {
         WindowGroup {
-            ZStack {
-                ContentView()
-                    .environment(accountManager)
-                    .environment(session)
-                    .environment(featureFlags)
-                    .environment(networkMonitor)
-                if showAlert {
-                    FeatureNotImplementedView()
+            if let storageFailure {
+                StorageUnavailableView(failure: storageFailure)
+            } else {
+                ZStack {
+                    ContentView()
+                        .environment(accountManager)
+                        .environment(session)
+                        .environment(featureFlags)
+                        .environment(networkMonitor)
+                    if showAlert {
+                        FeatureNotImplementedView()
+                    }
                 }
+                .errorAlert($failure)
             }
-            .errorAlert($failure)
         }.onChange(of: AlertManager.shared.showAlert) {
             showAlert = AlertManager.shared.showAlert
         }

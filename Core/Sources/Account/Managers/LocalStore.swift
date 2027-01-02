@@ -19,10 +19,11 @@ public struct LocalStore {
     private var dbQueue: DatabaseQueue
 
     public init() throws {
-        let defaultDBURL = try FileManager.default
-            .url(for: .applicationDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            .appendingPathComponent("lightningfish.sqlite")
-            .path
+        let directory: URL = try FileManager.default
+            .url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            .appendingPathComponent("Lightningfish", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let defaultDBURL = directory.appendingPathComponent("lightningfish.sqlite").path
 
         try self.init(dbPath: defaultDBURL)
     }

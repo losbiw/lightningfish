@@ -104,6 +104,18 @@ struct LocalStoreTests {
         #expect(bobEmails.map(\.subject) == ["Bob's message"])
     }
 
+    @Test func databaseFileReopensWithSavedAccounts() throws {
+        let url: URL = FileManager.default.temporaryDirectory.appendingPathComponent("lightningfish-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let account: Account = Account(name: "Persistent", identities: [EmailAddress("user@example.com")])
+        do {
+            let store: LocalStore = try LocalStore(dbPath: url.path)
+            try store.saveAccounts([account])
+        }
+        let reopened: LocalStore = try LocalStore(dbPath: url.path)
+        #expect(try reopened.loadAccounts().map(\.id) == [account.id])
+    }
+
     @Test func deletingAccountDeletesCachedEmails() throws {
         let store: LocalStore = try LocalStore(dbPath: ":memory:")
         let account: Account = Account(name: "Alice", identities: [EmailAddress("alice@example.com")])

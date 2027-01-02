@@ -153,13 +153,23 @@ public struct EmailDraft: Equatable, Sendable {
         if !bcc.isEmpty { appendHeader("Bcc", bcc.map(address).joined(separator: ", ")) }
         if !replyTo.isEmpty { appendHeader("Reply-To", replyTo.map(address).joined(separator: ", ")) }
         appendHeader("Date", Date().rfc822Format())
-        let messageID: String = "<\(Int(Date().timeIntervalSince1970)).\(draftID?.uuidString(1) ?? UUID().uuidString(1))@\(sender.host ?? "localhost")>"
-        appendHeader("Message-ID", messageID)
+        appendHeader("Message-ID", messageID(sender: sender))
         if let first = inReplyTo.first { appendHeader("In-Reply-To", first) }
+        if !references.isEmpty { appendHeader("References", references.joined(separator: " ")) }
         appendHeader("Subject", subject)
         data.append(Data("MIME-Version: 1.0\r\n".utf8))
         data.append(try mimeBody().rawValue)
         return data
+    }
+
+    /// The Message-ID used when saving this draft on the server.
+    ///
+    /// It is derived from the draft's stable identity so replacing a synced server draft can be matched without
+    /// relying on `APPENDUID` or repeated appends creating unrelated messages.
+    public func messageID(sender: EmailAddress) -> String {
+        let host: String = sender.host ?? "lightningfish.local"
+        let id: String = draftID?.uuidString ?? UUID().uuidString
+        return "<\(id)@\(host)>"
     }
 
     /// Encodes UTF-8 text as line-wrapped base64 ASCII data for a MIME part.
@@ -230,7 +240,15 @@ extension Account {
                 to: IMAP.Mailbox.Name(mailbox.name),
                 flags: [.draft]
             )
-            return (result.uidValidity, result.uid)
+            var uid: UID? = result.uid
+            if uid == nil {
+                // Servers without UIDPLUS don't report APPENDUID; find the appended copy by its stable Message-ID.
+                _ = try? await client.select(mailbox: IMAP.Mailbox.Name(mailbox.name))
+                if let matches: [UID] = try? await client.search(header: "Message-ID", value: draft.messageID(sender: sender)) {
+                    uid = matches.max { $0.rawValue < $1.rawValue }
+                }
+            }
+            return (result.uidValidity, uid)
         case .jmap:
             throw AccountError.emailAddressNotSupported
         }

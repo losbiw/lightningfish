@@ -12,6 +12,7 @@ struct ComposeView: View {
     @Environment(AccountManager.self) private var accountManager: AccountManager
     @Environment(\.dismiss) private var dismiss: DismissAction
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(NetworkMonitor.self) private var networkMonitor: NetworkMonitor
 
     /// The optional email to edit. When nil, a new draft is composed.
     @State private var email: Email?
@@ -71,23 +72,27 @@ struct ComposeView: View {
 
     private func send() {
         guard !isSending else { return }
-        if let accountID = draft.accountID {
-            saveLocalDraft(sync: false)
-            _ = accountID
+        guard let accountID = draft.accountID, let account = accountManager.account(for: accountID) else {
+            failure = Failure(AccountError.session(.noMailboxExists), title: "Couldn't send the message")
+            return
         }
+        if draft.from.value.isEmpty, let address = account.emailAddress {
+            draft.from = address
+        }
+        saveLocalDraft(sync: false)
+        let sendingDraft: EmailDraft = draft
+        let sendingDraftID: UUID? = draftID
         isSending = true
         Task {
             defer { isSending = false }
             do {
-                guard let id = draft.accountID, let account = accountManager.account(for: id) else {
-                    throw AccountError.session(.noMailboxExists)
-                }
-                if draft.from.value.isEmpty, let address = account.emailAddress {
-                    draft.from = address
-                }
-                let queued: Bool = try await session.sendOrQueue(draft, accountID: id)
-                if !queued, let draftID, let accountID = draft.accountID {
-                    try? await session.deleteDraft(id: draftID, accountID: accountID)
+                let queued: Bool = try await session.sendOrQueue(
+                    sendingDraft,
+                    accountID: accountID,
+                    forceQueue: !networkMonitor.isConnected
+                )
+                if !queued, let sendingDraftID {
+                    try? await session.deleteDraft(id: sendingDraftID, accountID: accountID)
                 }
                 didSend = true
                 dismiss()

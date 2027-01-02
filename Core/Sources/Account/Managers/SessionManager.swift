@@ -19,6 +19,8 @@ public final class SessionManager {
     private let unifiedMailboxManager: UnifiedMailboxManager
     public let draftManager: DraftManager
     public let labelManager: LabelManager
+    private var syncingDraftIDs: Set<UUID> = []
+    private var pendingDraftSyncIDs: Set<UUID> = []
 
     public var selectedAccount: Account? {
         guard let selectedAccountId = preferences.selectedAccountId else {
@@ -125,26 +127,35 @@ public final class SessionManager {
     /// Sends a draft, or queues it for later when the network is unavailable.
     ///
     /// - Returns: `true` when the send was queued offline, `false` when it was sent immediately.
-    public func sendOrQueue(_ draft: EmailDraft, accountID: UUID) async throws -> Bool {
+    public func sendOrQueue(_ draft: EmailDraft, accountID: UUID, forceQueue: Bool = false) async throws -> Bool {
         guard let account = accountManager.account(for: accountID) else {
             throw AccountError.session(.noMailboxExists)
         }
-        do {
-            try await account.send(draft)
-            return false
-        } catch {
-            guard isConnectivityFailure(error) else { throw error }
-            let id: UUID = try saveDraft(draft, id: draft.draftID, accountID: accountID)
-            let payload = try JSONEncoder().encode(SendOperationPayload(draftId: id.uuidString))
-            guard let string = String(data: payload, encoding: .utf8) else { throw error }
+        if !forceQueue {
+            do {
+                try await account.send(draft)
+                return false
+            } catch {
+                guard isConnectivityFailure(error) else { throw error }
+            }
+        }
+        let id: UUID = try saveDraft(draft, id: draft.draftID, accountID: accountID)
+        let payload = try JSONEncoder().encode(SendOperationPayload(draftId: id.uuidString))
+        guard let string = String(data: payload, encoding: .utf8) else {
+            throw AccountError.session(.noMailboxExists)
+        }
+        let alreadyQueued: Bool = try store.loadPendingOperations(accountId: accountID).contains {
+            $0.kind == PendingOperationKind.send.rawValue && $0.payload == string
+        }
+        if !alreadyQueued {
             try store.savePendingOperation(
                 PendingOperationRecord(
                     accountID: accountID,
                     kind: PendingOperationKind.send.rawValue,
                     payload: string
                 ))
-            return true
         }
+        return true
     }
 
     /// Whether the account is configured to retain all messages for offline reading.
@@ -221,10 +232,36 @@ public final class SessionManager {
     }
 
     /// Best-effort synchronization of a draft to the account's Drafts mailbox.
+    ///
+    /// Multiple autosaves are coalesced per draft so an older save cannot append a second copy after a newer one.
     public func syncDraftToServer(id: UUID, accountID: UUID) async throws {
+        if syncingDraftIDs.contains(id) {
+            pendingDraftSyncIDs.insert(id)
+            return
+        }
+        syncingDraftIDs.insert(id)
+        defer {
+            syncingDraftIDs.remove(id)
+            pendingDraftSyncIDs.remove(id)
+        }
+        var lastError: Error?
+        repeat {
+            pendingDraftSyncIDs.remove(id)
+            do {
+                try await performDraftSync(id: id, accountID: accountID)
+                lastError = nil
+            } catch {
+                lastError = error
+            }
+        } while pendingDraftSyncIDs.contains(id) && !Task.isCancelled
+        if let lastError { throw lastError }
+    }
+
+    private func performDraftSync(id: UUID, accountID: UUID) async throws {
         guard let account = accountManager.account(for: accountID),
             let stored = try draftManager.load(id: id, accountID: accountID)
         else { return }
+        guard stored.record.syncState != .synced, stored.record.syncState != .deleted else { return }
         let manager = try mailboxManager(for: accountID)
         if manager.mailboxes.isEmpty { try await manager.refreshMailboxes() }
         guard let draftsMailbox = manager.mailboxes.first(where: { $0.role == .drafts })
@@ -232,15 +269,26 @@ public final class SessionManager {
         else {
             return  // Keep the draft local-only when the server has no Drafts mailbox.
         }
+        let syncedRevision: Int = stored.record.revision
         let result = try await account.appendDraft(stored.draft, to: draftsMailbox)
+        // The draft may have been sent or discarded while the append was in flight.
+        guard let current = try draftManager.load(id: id, accountID: accountID) else {
+            if let uid = result.uid {
+                let appended = Email(uid: uid, mailboxName: draftsMailbox.name, id: "\(stored.record.id)-new")
+                try? await account.delete([appended], in: Mailbox(draftsMailbox.name))
+            }
+            return
+        }
         if let oldUID = stored.record.serverUID, let oldMailbox = stored.record.serverMailbox {
             let old = Email(uid: UID(rawValue: oldUID), mailboxName: oldMailbox, id: "\(stored.record.id)-old")
             try? await account.delete([old], in: Mailbox(oldMailbox))
         }
+        // If the draft changed while appending, keep it dirty so the coalesced run uploads the newer revision.
+        let syncState: DraftSyncState = current.record.revision == syncedRevision ? .synced : .dirty
         try draftManager.updateSyncState(
             id: id,
             accountID: accountID,
-            syncState: .synced,
+            syncState: syncState,
             serverMailbox: draftsMailbox.name,
             serverUID: result.uid?.rawValue,
             uidValidity: result.uidValidity.map { UInt32($0) }

@@ -40,6 +40,26 @@ struct EmailDraftTests {
         #expect(body.contentType == .text(.plain, .utf8))
     }
 
+    @Test func mimeMessageData_usesStableMessageIDAndReplyHeaders() throws {
+        let draftID: UUID = UUID()
+        let sender: EmailAddress = EmailAddress("sender@example.com")
+        let draft: EmailDraft = EmailDraft(
+            to: ["recipient@example.com"],
+            subject: "Re: Hello",
+            htmlBody: "<p>Reply</p>",
+            inReplyTo: ["<parent@example.com>"],
+            references: ["<root@example.com>", "<parent@example.com>"],
+            draftID: draftID
+        )
+
+        let raw: String = String(decoding: try draft.mimeMessageData(sender: sender), as: UTF8.self)
+        let expectedID: String = draft.messageID(sender: sender)
+        #expect(expectedID.contains(draftID.uuidString))
+        #expect(raw.contains("Message-ID: \(expectedID)"))
+        #expect(raw.contains("In-Reply-To: <parent@example.com>"))
+        #expect(raw.contains("References: <root@example.com> <parent@example.com>"))
+    }
+
     @Test func smtpServerInit_supportsOAuthAndImplicitTLS() throws {
         let server: Server = Server(
             .smtp,

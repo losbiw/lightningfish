@@ -149,7 +149,13 @@ public final class DraftManager {
         record.content = DraftContent(emailDraft)
         record.updatedAt = Date()
         record.revision = (existing?.revision ?? 0) + 1
-        record.syncState = syncState == .synced ? .synced : (existing?.syncState == .synced ? .dirty : syncState)
+        if syncState == .synced {
+            record.syncState = .synced
+        } else if existing?.syncState == .synced || existing?.syncState == .dirty {
+            record.syncState = .dirty
+        } else {
+            record.syncState = syncState
+        }
         try store.saveDraft(record, attachments: emailDraft.attachments)
         return draftID
     }

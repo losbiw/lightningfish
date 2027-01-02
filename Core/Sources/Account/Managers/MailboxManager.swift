@@ -135,6 +135,22 @@ public final class MailboxManager {
         }
     }
 
+    /// Moves messages to another mailbox, updating the server, local cache, and cached list.
+    public func move(_ emails: [Email], from mailbox: Mailbox, to destination: Mailbox) async throws {
+        try await account.move(emails, from: mailbox, to: destination)
+        let ids: Set<String> = Set(emails.map(\.id))
+        try store.deleteEmails(withIDs: ids, in: mailbox.name, accountId: account.id)
+        self.emails[mailbox.name]?.removeAll { ids.contains($0.id) }
+    }
+
+    /// Permanently deletes messages from a mailbox, updating the server, local cache, and cached list.
+    public func delete(_ emails: [Email], from mailbox: Mailbox) async throws {
+        try await account.delete(emails, in: mailbox)
+        let ids: Set<String> = Set(emails.map(\.id))
+        try store.deleteEmails(withIDs: ids, in: mailbox.name, accountId: account.id)
+        self.emails[mailbox.name]?.removeAll { ids.contains($0.id) }
+    }
+
     /// Create a new mailbox with the given name.
     public func createMailbox(_ name: String) async throws {
         try await account.createMailbox(name)

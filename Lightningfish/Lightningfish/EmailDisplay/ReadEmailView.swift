@@ -9,11 +9,87 @@ import Account
 
 struct ReadEmailView: View {
     @Environment(SessionManager.self) private var session: SessionManager
+    @Environment(\.dismiss) private var dismiss: DismissAction
     @State private var failure: Failure?
     @State private var email: Email
 
     init(_ email: Email) {
         self.email = email
+    }
+
+    /// Mailboxes the message can be moved to, excluding the one it is already in.
+    private var moveDestinations: [Mailbox] {
+        guard let account = session.selectedAccount,
+            let manager = session.mailboxManagers.first(where: { $0.account.id == account.id })
+        else {
+            return []
+        }
+        let current = session.selectedMailbox?.name ?? email.mailboxName
+        return manager.mailboxes.filter { $0.name != current }
+    }
+
+    private func toggleRead() async {
+        do {
+            if email.unread {
+                try await session.markAsRead(email)
+                email.flags.insert(.seen)
+            } else {
+                try await session.markAsUnread(email)
+                email.flags.remove(.seen)
+            }
+        } catch {
+            failure = Failure(error, title: "Couldn't update the message")
+        }
+    }
+
+    private func toggleFlag() async {
+        let add: Bool = !email.flags.contains(.flagged)
+        do {
+            try await session.setFlag(.flagged, add: add, on: email)
+            if add {
+                email.flags.insert(.flagged)
+            } else {
+                email.flags.remove(.flagged)
+            }
+        } catch {
+            failure = Failure(error, title: "Couldn't update the message")
+        }
+    }
+
+    private func deleteMessage() async {
+        do {
+            try await session.delete(email)
+            dismiss()
+        } catch {
+            failure = Failure(error, title: "Couldn't delete the message")
+        }
+    }
+
+    private func archiveMessage() async {
+        do {
+            try await session.archive(email)
+            dismiss()
+        } catch {
+            failure = Failure(error, title: "Couldn't archive the message")
+        }
+    }
+
+    private func moveToJunk() async {
+        do {
+            try await session.moveToJunk(email)
+            dismiss()
+        } catch {
+            failure = Failure(error, title: "Couldn't move the message")
+        }
+    }
+
+    private func move(to mailbox: Mailbox) async {
+        do {
+            try await session.move(email, to: mailbox)
+            dismiss()
+        } catch {
+            failure = Failure(error, title: "Couldn't move the message")
+        }
     }
 
     /// The list only fetches envelope metadata, so load the body when the message is opened.
@@ -83,8 +159,7 @@ struct ReadEmailView: View {
                 .toolbar {
                     ToolbarItem(placement: .trailing) {
                         Button(action: {
-                            AlertManager.shared.showAlert = true
-                            AlertManager.shared.alertTitle = "Archive"
+                            Task { await archiveMessage() }
                         }) {
                             Image(systemName: "archivebox")
                                 .foregroundStyle(.foreground)
@@ -95,52 +170,49 @@ struct ReadEmailView: View {
                             Button(
                                 "delete_button",
                                 action: {
-
+                                    Task { await deleteMessage() }
                                 })
                             Button(
                                 "archive_button",
                                 action: {
-
+                                    Task { await archiveMessage() }
                                 })
                             Button(
-                                "mark_read_button",
+                                email.unread ? "Mark as read" : "Mark as unread",
                                 action: {
-
+                                    Task { await toggleRead() }
                                 })
                             Button(
                                 "mark_spam_button",
                                 action: {
-
+                                    Task { await moveToJunk() }
                                 })
                             Button(
                                 "flag_button",
                                 action: {
-
-                                })
-                            Button(
-                                "mute_button",
-                                action: {
-
+                                    Task { await toggleFlag() }
                                 })
                             if email.pinned {
                                 Button(
                                     "unpin_button",
                                     action: {
-
+                                        Task { await toggleFlag() }
                                     })
                             } else {
                                 Button(
                                     "pin_button",
                                     action: {
-
+                                        Task { await toggleFlag() }
                                     })
                             }
 
-                            Button(
-                                "move_button",
-                                action: {
-
-                                })
+                            Menu("move_button") {
+                                ForEach(moveDestinations) { mailbox in
+                                    Button(mailbox.name) {
+                                        Task { await move(to: mailbox) }
+                                    }
+                                }
+                            }
 
                         } label: {
                             Label("options_button", systemImage: "ellipsis")
@@ -164,8 +236,7 @@ struct ReadEmailView: View {
                     }
                     ToolbarItem(placement: .bottom) {
                         Button(action: {
-                            AlertManager.shared.showAlert = true
-                            AlertManager.shared.alertTitle = "Trash"
+                            Task { await deleteMessage() }
                         }) {
                             Image(systemName: "trash")
                                 .foregroundStyle(.foreground)
@@ -180,10 +251,17 @@ struct ReadEmailView: View {
                         }
                     }
                     ToolbarItem(placement: .bottom) {
-                        Button(action: {
-                            AlertManager.shared.showAlert = true
-                            AlertManager.shared.alertTitle = "More"
-                        }) {
+                        Menu {
+                            Button(email.unread ? "Mark as read" : "Mark as unread") {
+                                Task { await toggleRead() }
+                            }
+                            Button("flag_button") {
+                                Task { await toggleFlag() }
+                            }
+                            Button("archive_button") {
+                                Task { await archiveMessage() }
+                            }
+                        } label: {
                             Label("options_button", systemImage: "ellipsis")
                         }
                     }

@@ -145,27 +145,143 @@ public final class SessionManager {
 
     /// Marks a single opened message as read.
     public func markAsRead(_ email: Email) async throws {
-        guard !email.flags.contains(.seen) else { return }
-        guard let account = selectedAccount,
-            let mailboxManager = unifiedMailboxManager.mailboxManager(for: account),
-            let mailbox = selectedMailbox
+        try await setSeen(true, on: email)
+    }
+
+    /// Marks a single opened message as unread.
+    public func markAsUnread(_ email: Email) async throws {
+        try await setSeen(false, on: email)
+    }
+
+    /// Adds or removes one flag on messages in the selected mailbox.
+    public func setFlag(_ flag: UnifiedFlag, add: Bool, for ids: some Sequence<String>) async throws {
+        let (manager, mailbox) = try currentMailbox()
+        let emails: [Email] = try emails(withIDs: ids, in: manager, mailbox: mailbox)
+        guard !emails.isEmpty else { return }
+        try await manager.setFlags([flag], add: add, on: emails, in: mailbox)
+    }
+
+    /// Adds or removes one flag on a single message.
+    public func setFlag(_ flag: UnifiedFlag, add: Bool, on email: Email) async throws {
+        let (manager, mailbox) = try currentMailbox()
+        try await manager.setFlags([flag], add: add, on: [email], in: mailbox)
+    }
+
+    /// Deletes messages: moves them to the trash mailbox when there is one, otherwise deletes them permanently.
+    public func delete(_ ids: some Sequence<String>) async throws {
+        let (manager, mailbox) = try currentMailbox()
+        let emails = try emails(withIDs: ids, in: manager, mailbox: mailbox)
+        try await deleteMessages(emails, from: mailbox, manager: manager)
+    }
+
+    /// Deletes one message.
+    public func delete(_ email: Email) async throws {
+        let (manager, mailbox) = try currentMailbox()
+        try await deleteMessages([email], from: mailbox, manager: manager)
+    }
+
+    /// Archives messages by moving them to the account's archive mailbox.
+    public func archive(_ ids: some Sequence<String>) async throws {
+        let (manager, mailbox) = try currentMailbox()
+        let emails = try emails(withIDs: ids, in: manager, mailbox: mailbox)
+        guard let archive = manager.mailboxes.first(where: { $0.role == .archive })
+            ?? manager.mailboxes.first(where: { $0.name.localizedCaseInsensitiveContains("archive") })
         else {
             throw AccountError.session(.noMailboxExists)
         }
-        try await mailboxManager.setFlags([.seen], add: true, on: [email], in: mailbox)
+        try await manager.move(emails, from: mailbox, to: archive)
+    }
+
+    /// Archives one message.
+    public func archive(_ email: Email) async throws {
+        let (manager, mailbox) = try currentMailbox()
+        guard let archive = manager.mailboxes.first(where: { $0.role == .archive })
+            ?? manager.mailboxes.first(where: { $0.name.localizedCaseInsensitiveContains("archive") })
+        else {
+            throw AccountError.session(.noMailboxExists)
+        }
+        try await manager.move([email], from: mailbox, to: archive)
+    }
+
+    /// Moves messages to the junk mailbox, when the account has one.
+    public func moveToJunk(_ ids: some Sequence<String>) async throws {
+        let (manager, mailbox) = try currentMailbox()
+        let emails = try emails(withIDs: ids, in: manager, mailbox: mailbox)
+        try await moveToJunk(emails, from: mailbox, manager: manager)
+    }
+
+    /// Moves one message to the junk mailbox, when the account has one.
+    public func moveToJunk(_ email: Email) async throws {
+        let (manager, mailbox) = try currentMailbox()
+        try await moveToJunk([email], from: mailbox, manager: manager)
+    }
+
+    /// Moves messages to a destination mailbox.
+    public func move(_ ids: some Sequence<String>, to destination: Mailbox) async throws {
+        let (manager, mailbox) = try currentMailbox()
+        let emails = try emails(withIDs: ids, in: manager, mailbox: mailbox)
+        try await manager.move(emails, from: mailbox, to: destination)
+    }
+
+    /// Moves one message to a destination mailbox.
+    public func move(_ email: Email, to destination: Mailbox) async throws {
+        let (manager, mailbox) = try currentMailbox()
+        try await manager.move([email], from: mailbox, to: destination)
+    }
+
+    private func setSeen(_ seen: Bool, on email: Email) async throws {
+        let (manager, mailbox) = try currentMailbox()
+        if email.flags.contains(.seen) == seen { return }
+        try await manager.setFlags([.seen], add: seen, on: [email], in: mailbox)
     }
 
     private func setSeen(_ seen: Bool, for ids: some Sequence<String>) async throws {
+        let (manager, mailbox) = try currentMailbox()
+        let emails: [Email] = try emails(withIDs: ids, in: manager, mailbox: mailbox)
+        guard !emails.isEmpty else { return }
+        try await manager.setFlags([.seen], add: seen, on: emails, in: mailbox)
+    }
+
+    private func currentMailbox() throws -> (MailboxManager, Mailbox) {
         guard let account = selectedAccount,
             let mailboxManager = unifiedMailboxManager.mailboxManager(for: account),
             let mailbox = selectedMailbox
         else {
             throw AccountError.session(.noMailboxExists)
         }
+        return (mailboxManager, mailbox)
+    }
+
+    private func emails(withIDs ids: some Sequence<String>, in manager: MailboxManager, mailbox: Mailbox) throws -> [Email] {
         let idSet: Set<String> = Set(ids)
-        let emails: [Email] = (mailboxManager.emails[mailbox.name] ?? []).filter { idSet.contains($0.id) }
+        return (manager.emails[mailbox.name] ?? []).filter { idSet.contains($0.id) }
+    }
+
+    private func moveToJunk(_ emails: [Email], from mailbox: Mailbox, manager: MailboxManager) async throws {
         guard !emails.isEmpty else { return }
-        try await mailboxManager.setFlags([.seen], add: seen, on: emails, in: mailbox)
+        guard let junk = manager.mailboxes.first(where: { $0.role == .junk })
+            ?? manager.mailboxes.first(where: {
+                let name = $0.name.lowercased()
+                return name.contains("spam") || name.contains("junk")
+            })
+        else {
+            throw AccountError.session(.noMailboxExists)
+        }
+        try await manager.move(emails, from: mailbox, to: junk)
+    }
+
+    private func deleteMessages(_ emails: [Email], from mailbox: Mailbox, manager: MailboxManager) async throws {
+        guard !emails.isEmpty else { return }
+        if let trash = manager.mailboxes.first(where: { $0.role == .trash })
+            ?? manager.mailboxes.first(where: {
+                let name = $0.name.lowercased()
+                return name.contains("trash") || name.contains("deleted")
+            }), trash.name != mailbox.name
+        {
+            try await manager.move(emails, from: mailbox, to: trash)
+        } else {
+            try await manager.delete(emails, from: mailbox)
+        }
     }
 
 

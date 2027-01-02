@@ -44,7 +44,16 @@ struct EmailListView: View {
     }
 
     func deleteSelection() {
-        Task {}
+        guard !selection.isEmpty else { return }
+        Task {
+            do {
+                try await session.delete(selection)
+                selection.removeAll()
+                emails = try await session.loadEmails()
+            } catch {
+                failure = Failure(error, title: "Couldn't delete messages")
+            }
+        }
     }
 
     func loadEmails() {
@@ -214,6 +223,14 @@ struct EmailListView: View {
                         action: {
                             markSelectionAsRead()
                         })
+                    if !selection.isEmpty {
+                        Button(
+                            "delete_button",
+                            role: .destructive,
+                            action: {
+                                deleteSelection()
+                            })
+                    }
                     Button(
                         "account_sign_out_button",
                         action: {

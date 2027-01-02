@@ -168,6 +168,28 @@ extension LocalStore {
         }
     }
 
+    /// Deletes specific cached messages and their bodies from one account's mailbox.
+    public func deleteEmails(withIDs ids: Set<String>, in mailbox: String, accountId: UUID) throws {
+        guard !ids.isEmpty else { return }
+        try dbQueue.write { db in
+            let accountId: String = accountId.uuidString
+            for id in ids {
+                try EmailBodyRecord
+                    .filter(
+                        Column("accountId") == accountId && Column("mailbox") == mailbox
+                            && Column("emailId") == id
+                    )
+                    .deleteAll(db)
+                try EmailRecord
+                    .filter(
+                        Column("accountId") == accountId && Column("mailbox") == mailbox
+                            && Column("id") == id
+                    )
+                    .deleteAll(db)
+            }
+        }
+    }
+
     /// Deletes every cached message and body in one account's mailbox.
     public func deleteEmails(in mailbox: String, accountId: UUID) throws {
         try dbQueue.write { db in

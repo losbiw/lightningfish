@@ -358,6 +358,15 @@ public class IMAPClient {
         try await execute(command: UIDMoveCommand(identifiers, to: mailbox))
     }
 
+    /// Copy messages identified by ``UID`` to another mailbox in the currently selected mailbox.
+    public func copy(uids: [UID], to mailbox: Mailbox.Name) async throws {
+        guard !uids.isEmpty else { return }
+        let ranges = uids.map { MessageIdentifierRange<UID>($0) }
+        guard let identifiers = UIDSetNonEmpty(set: NIOIMAPCore.UIDSet(ranges)) else { return }
+        logger?.info("Copying \(uids.count) message(s) to \(mailbox)…")
+        try await execute(command: UIDCopyCommand(identifiers, to: mailbox))
+    }
+
     public init(
         _ server: Server,
         logger: Logger? = Logger(subsystem: "net.lightningfish", category: "IMAP")

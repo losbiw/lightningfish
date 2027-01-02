@@ -504,6 +504,52 @@ extension Account {
         }
     }
 
+    /// Moves messages from one mailbox to another.
+    ///
+    /// IMAP uses `MOVE` when the server supports it and otherwise copies the messages, flags the originals
+    /// `\Deleted`, and expunges them.
+    ///
+    /// - Parameters:
+    ///   - emails: The messages to move; they must carry a UID.
+    ///   - mailbox: The source mailbox.
+    ///   - destination: The destination mailbox.
+    public func move(_ emails: [Email], from mailbox: Mailbox, to destination: Mailbox) async throws {
+        guard mailbox.name != destination.name else { return }
+        let uids: [UID] = emails.compactMap(\.uid)
+        guard !uids.isEmpty else { return }
+
+        switch emailProtocol {
+        case .imap:
+            let client: IMAPClient = try await imapClient
+            _ = try await client.select(mailbox: IMAP.Mailbox.Name(mailbox.name))
+            do {
+                try await client.move(uids: uids, to: IMAP.Mailbox.Name(destination.name))
+            } catch {
+                try await client.copy(uids: uids, to: IMAP.Mailbox.Name(destination.name))
+                try await client.store(flags: [.deleted], operation: .add, for: uids)
+                try await client.expunge()
+            }
+        case .jmap:
+            throw AccountError.emailAddressNotSupported
+        }
+    }
+
+    /// Permanently removes messages from a mailbox.
+    public func delete(_ emails: [Email], in mailbox: Mailbox) async throws {
+        let uids: [UID] = emails.compactMap(\.uid)
+        guard !uids.isEmpty else { return }
+
+        switch emailProtocol {
+        case .imap:
+            let client: IMAPClient = try await imapClient
+            _ = try await client.select(mailbox: IMAP.Mailbox.Name(mailbox.name))
+            try await client.store(flags: [.deleted], operation: .add, for: uids)
+            try await client.expunge()
+        case .jmap:
+            throw AccountError.emailAddressNotSupported
+        }
+    }
+
     /// Fetch the newest emails in a mailbox, newest first; for IMAP, up to ``visibleLimit`` (see ``emails(in:)``).
     ///
     /// - Parameter mailbox: The mailbox to fetch from.

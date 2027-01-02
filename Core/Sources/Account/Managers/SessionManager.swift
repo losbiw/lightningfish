@@ -101,7 +101,6 @@ public final class SessionManager {
 
         try accountManager.delete(selectedAccount)
         try syncAccounts()
-        // TODO: delete messages from the local DB here
     }
 
     public func loadEmails(cursor: UID? = nil) async throws -> [Email] {

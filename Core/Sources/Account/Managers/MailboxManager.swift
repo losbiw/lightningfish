@@ -49,7 +49,7 @@ public final class MailboxManager {
 
     /// Loads one message's full body, using the local cache when available.
     public func emailWithBody(for uid: UID, in mailbox: Mailbox) async throws -> Email? {
-        if let cached = try store.loadEmailBody(for: uid, in: mailbox.name), cached.body != nil {
+        if let cached = try store.loadEmailBody(for: uid, in: mailbox.name, accountId: account.id), cached.body != nil {
             return cached
         }
 
@@ -59,7 +59,7 @@ public final class MailboxManager {
             let status: IMAP.Mailbox.Status = try await client.select(mailbox: IMAP.Mailbox.Name(mailbox.name))
             let message: Message = try await client.fetch(uid: uid)  // fetches the entire body by default
             let email = Email(message, mailboxName: mailbox.name, uidValidity: status.uidValidity)
-            try store.cacheEmails(in: mailbox.name, emails: [email])
+            try store.cacheEmails(in: mailbox.name, accountId: account.id, emails: [email])
             return email
         case .jmap:
             return nil
@@ -90,12 +90,21 @@ public final class MailboxManager {
 
     /// Loads emails for the mailbox, merging the local cache with the newest server messages.
     public func emails(in mailbox: Mailbox, cursor: UID? = nil) async throws -> [Email] {
-        let cache: [Email] = try store.loadEmails(for: mailbox.name, cursor: cursor)
         let serverEmails: [Email] = try await account.emails(inMailbox: mailbox)
 
+        // A different UIDVALIDITY means the mailbox's UIDs were reassigned; cached messages no longer refer to the
+        // same messages, so drop them before loading.
+        if let uidValidity: UIDValidity = serverEmails.compactMap(\.uidValidity).first {
+            let cached: [Email] = try store.loadEmails(for: mailbox.name, accountId: account.id)
+            if cached.contains(where: { $0.uidValidity != nil && $0.uidValidity != uidValidity }) {
+                try store.deleteEmails(in: mailbox.name, accountId: account.id)
+            }
+        }
+
+        let cache: [Email] = try store.loadEmails(for: mailbox.name, accountId: account.id, cursor: cursor)
         let mergedEmails = mergeEmails(cache, serverEmails)
         self.emails[mailbox.name] = mergedEmails
-        try store.cacheEmails(in: mailbox.name, emails: mergedEmails)
+        try store.cacheEmails(in: mailbox.name, accountId: account.id, emails: mergedEmails)
 
         return mergedEmails
     }

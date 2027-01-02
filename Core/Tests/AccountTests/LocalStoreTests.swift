@@ -10,6 +10,7 @@ import Foundation
 struct LocalStoreTests {
     @Test func emailBodyRoundTrip() throws {
         let store: LocalStore = try LocalStore(dbPath: ":memory:")
+        let accountId: UUID = UUID()
         let uid: UID = UID(rawValue: 42)
         let body: EmailBody = EmailBody(
             html: "<p>Hello</p>",
@@ -42,9 +43,9 @@ struct LocalStoreTests {
             id: "message-1"
         )
 
-        try store.cacheEmails(in: "INBOX", emails: [email])
+        try store.cacheEmails(in: "INBOX", accountId: accountId, emails: [email])
 
-        let cached: Email? = try store.loadEmailBody(for: uid, in: "INBOX")
+        let cached: Email? = try store.loadEmailBody(for: uid, in: "INBOX", accountId: accountId)
         #expect(cached?.subject == "Hello")
         #expect(cached?.id == "message-1")
         #expect(cached?.from.first as? EmailAddress == EmailAddress("sender@example.com", label: "Sender"))
@@ -64,14 +65,59 @@ struct LocalStoreTests {
 
     @Test func savingTwiceUpdatesRatherThanDuplicates() throws {
         let store: LocalStore = try LocalStore(dbPath: ":memory:")
+        let accountId: UUID = UUID()
         let uid: UID = UID(rawValue: 7)
         let email: Email = Email(subject: "First", flags: [], uid: uid, id: "message-2")
 
-        try store.cacheEmails(in: "INBOX", emails: [email])
-        try store.cacheEmails(in: "INBOX", emails: [email, Email(subject: "Second", flags: [], uid: UID(rawValue: 8), id: "message-3")])
+        try store.cacheEmails(in: "INBOX", accountId: accountId, emails: [email])
+        try store.cacheEmails(
+            in: "INBOX",
+            accountId: accountId,
+            emails: [email, Email(subject: "Second", flags: [], uid: UID(rawValue: 8), id: "message-3")]
+        )
 
-        let emails: [Email] = try store.loadEmails(for: "INBOX", cursor: nil)
+        let emails: [Email] = try store.loadEmails(for: "INBOX", accountId: accountId, cursor: nil)
         #expect(emails.count == 2)
         #expect(Set(emails.compactMap(\.subject)) == ["First", "Second"])
+    }
+
+    @Test func cacheIsIsolatedByAccount() throws {
+        let store: LocalStore = try LocalStore(dbPath: ":memory:")
+        let alice: UUID = UUID()
+        let bob: UUID = UUID()
+        let uid: UID = UID(rawValue: 1)
+
+        try store.cacheEmails(
+            in: "INBOX",
+            accountId: alice,
+            emails: [Email(subject: "Alice's message", flags: [], uid: uid, id: "alice-1")]
+        )
+        try store.cacheEmails(
+            in: "INBOX",
+            accountId: bob,
+            emails: [Email(subject: "Bob's message", flags: [], uid: uid, id: "bob-1")]
+        )
+
+        let aliceEmails: [Email] = try store.loadEmails(for: "INBOX", accountId: alice, cursor: nil)
+        let bobEmails: [Email] = try store.loadEmails(for: "INBOX", accountId: bob, cursor: nil)
+        #expect(aliceEmails.map(\.subject) == ["Alice's message"])
+        #expect(bobEmails.map(\.subject) == ["Bob's message"])
+    }
+
+    @Test func deletingAccountDeletesCachedEmails() throws {
+        let store: LocalStore = try LocalStore(dbPath: ":memory:")
+        let account: Account = Account(name: "Alice", identities: [EmailAddress("alice@example.com")])
+        try store.saveAccounts([account])
+        let uid: UID = UID(rawValue: 1)
+        try store.cacheEmails(
+            in: "INBOX",
+            accountId: account.id,
+            emails: [Email(subject: "Cached", flags: [], uid: uid, id: "alice-1")]
+        )
+
+        try store.deleteAccount(account.id)
+
+        #expect(try store.loadEmails(for: "INBOX", accountId: account.id, cursor: nil).isEmpty)
+        #expect(try store.loadEmailBody(for: uid, in: "INBOX", accountId: account.id) == nil)
     }
 }

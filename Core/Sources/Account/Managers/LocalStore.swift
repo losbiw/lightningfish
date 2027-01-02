@@ -58,13 +58,27 @@ extension LocalStore {
 
     public func deleteAccount(_ id: UUID) throws {
         let _ = try dbQueue.write { db in
+            let accountId: String = id.uuidString
+            try EmailBodyRecord.filter(Column("accountId") == accountId).deleteAll(db)
+            try EmailRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try Account.deleteOne(db, id: id)
         }
     }
 
     public func deleteAllAccounts() throws {
         let _ = try dbQueue.write { db in
+            try EmailBodyRecord.deleteAll(db)
+            try EmailRecord.deleteAll(db)
             try Account.deleteAll(db)
+        }
+    }
+
+    /// Deletes every cached message and body for one account.
+    public func deleteCachedEmails(for accountId: UUID) throws {
+        try dbQueue.write { db in
+            let accountId: String = accountId.uuidString
+            try EmailBodyRecord.filter(Column("accountId") == accountId).deleteAll(db)
+            try EmailRecord.filter(Column("accountId") == accountId).deleteAll(db)
         }
     }
 
@@ -77,29 +91,42 @@ extension LocalStore {
 
 // MARK: Mailbox DB methods
 extension LocalStore {
-    public func loadEmails(for mailbox: String, cursor: UID?) throws -> [Email] {
+    public func loadEmails(
+        for mailbox: String,
+        accountId: UUID,
+        uidValidity: UIDValidity? = nil,
+        cursor: UID? = nil
+    ) throws -> [Email] {
         try dbQueue.read { db in
             var request =
                 EmailRecord
-                .filter(Column("mailbox") == mailbox)
+                .filter(Column("accountId") == accountId.uuidString && Column("mailbox") == mailbox)
                 .order(Column("received").desc)
 
-            if cursor != nil {
-                request = request.filter(Column("uid") < cursor?.rawValue)
+            if let uidValidity {
+                request = request.filter(Column("uidValidity") == UInt32(uidValidity))
+            }
+            if let cursor {
+                request = request.filter(Column("uid") < cursor.rawValue)
             }
 
             return try EmailRecord.fetchAll(db, request).map { $0.toEmail() }
         }
     }
 
-    public func cacheEmails(in mailbox: String, emails: [Email]) throws {
+    public func cacheEmails(in mailbox: String, accountId: UUID, emails: [Email]) throws {
         try dbQueue.write { db in
             for email in emails {
-                let emailRec = EmailRecord(email, mailbox: mailbox)
+                let emailRec = EmailRecord(email, mailbox: mailbox, accountId: accountId)
                 try emailRec.save(db)
 
                 if let body = email.body {
-                    let bodyRec = EmailBodyRecord(body: body, emailId: email.id, mailbox: mailbox)
+                    let bodyRec = EmailBodyRecord(
+                        body: body,
+                        emailId: email.id,
+                        mailbox: mailbox,
+                        accountId: accountId
+                    )
                     try bodyRec.save(db)
                 }
             }
@@ -107,22 +134,50 @@ extension LocalStore {
     }
 
     /// Loads one cached message, including its body when it has already been fetched.
-    public func loadEmailBody(for uid: UID, in mailbox: String) throws -> Email? {
+    public func loadEmailBody(
+        for uid: UID,
+        in mailbox: String,
+        accountId: UUID,
+        uidValidity: UIDValidity? = nil
+    ) throws -> Email? {
         try dbQueue.read { db in
-            let record =
-                try EmailRecord
-                .filter(Column("mailbox") == mailbox && Column("uid") == uid.rawValue)
-                .fetchOne(db)
+            var request =
+                EmailRecord
+                .filter(
+                    Column("accountId") == accountId.uuidString
+                        && Column("mailbox") == mailbox
+                        && Column("uid") == uid.rawValue
+                )
+            if let uidValidity {
+                request = request.filter(Column("uidValidity") == UInt32(uidValidity))
+            }
 
-            guard let record else { return nil }
+            guard let record = try request.fetchOne(db) else { return nil }
 
             let body =
                 try EmailBodyRecord
-                .filter(Column("mailbox") == mailbox && Column("emailId") == record.id)
+                .filter(
+                    Column("accountId") == accountId.uuidString
+                        && Column("mailbox") == mailbox
+                        && Column("emailId") == record.id
+                )
                 .fetchOne(db)?
                 .body
 
             return record.toEmail(body: body)
+        }
+    }
+
+    /// Deletes every cached message and body in one account's mailbox.
+    public func deleteEmails(in mailbox: String, accountId: UUID) throws {
+        try dbQueue.write { db in
+            let accountId: String = accountId.uuidString
+            try EmailBodyRecord
+                .filter(Column("accountId") == accountId && Column("mailbox") == mailbox)
+                .deleteAll(db)
+            try EmailRecord
+                .filter(Column("accountId") == accountId && Column("mailbox") == mailbox)
+                .deleteAll(db)
         }
     }
 }
@@ -167,6 +222,7 @@ public struct StoredAddress: Codable {
 }
 
 public struct EmailRecord: Codable, Identifiable, FetchableRecord, PersistableRecord {
+    public let accountId: String
     public let mailbox: String
     public let from: [StoredAddress]
     public let sender: [StoredAddress]
@@ -188,7 +244,8 @@ public struct EmailRecord: Codable, Identifiable, FetchableRecord, PersistableRe
     public let flags: Set<UnifiedFlag>?
     public let id: String
 
-    public init(_ email: Email, mailbox: String) {
+    public init(_ email: Email, mailbox: String, accountId: UUID) {
+        self.accountId = accountId.uuidString
         self.from = email.from.map(StoredAddress.init)
         self.sender = email.sender.map(StoredAddress.init)
         self.replyTo = email.replyTo.map(StoredAddress.init)
@@ -244,14 +301,16 @@ extension Email {
 }
 
 public struct EmailBodyRecord: Codable, FetchableRecord, PersistableRecord {
+    let accountId: String
     let mailbox: String
     let emailId: String
     let body: EmailBody
 
-    public init(body: EmailBody, emailId: String, mailbox: String) {
+    public init(body: EmailBody, emailId: String, mailbox: String, accountId: UUID) {
         self.body = body
         self.emailId = emailId
         self.mailbox = mailbox
+        self.accountId = accountId.uuidString
     }
 }
 
@@ -330,6 +389,58 @@ private struct LocalStoreMigrator {
                     t.column("body").notNull()
                     t.primaryKey(["mailbox", "emailId"])
                     t.foreignKey(["mailbox", "emailId"], references: "emailRecord", columns: ["mailbox", "id"], onDelete: .cascade)
+                }
+            })
+
+        migrator.registerMigration(
+            "Scope email cache by account",
+            migrate: { db in
+                // The old cache wasn't tied to an account and can't be attributed to one safely, so drop it.
+                try db.drop(table: "emailBodyRecord")
+                try db.drop(table: "emailRecord")
+
+                try db.create(table: "emailRecord") { t in
+                    t.column("accountId").notNull()
+                    t.column("mailbox").notNull()
+                    t.column("id").notNull()
+                    t.column("from").notNull()
+                    t.column("sender").notNull()
+                    t.column("replyTo").notNull()
+                    t.column("to").notNull()
+                    t.column("bcc").notNull()
+                    t.column("cc").notNull()
+                    t.column("received")
+                    t.column("sent")
+                    t.column("messageID").notNull()
+                    t.column("threadID").notNull()
+                    t.column("inReplyTo").notNull()
+                    t.column("subject")
+                    t.column("blobID")
+                    t.column("uid")
+                    t.column("mailboxName")
+                    t.column("uidValidity")
+                    t.column("preview")
+                    t.column("flags")
+                    t.primaryKey(["accountId", "mailbox", "id"])
+                }
+                try db.create(
+                    index: "emailRecord_by_account_mailbox_uid",
+                    on: "emailRecord",
+                    columns: ["accountId", "mailbox", "uid"]
+                )
+
+                try db.create(table: "emailBodyRecord") { t in
+                    t.column("accountId").notNull()
+                    t.column("mailbox").notNull()
+                    t.column("emailId").notNull()
+                    t.column("body").notNull()
+                    t.primaryKey(["accountId", "mailbox", "emailId"])
+                    t.foreignKey(
+                        ["accountId", "mailbox", "emailId"],
+                        references: "emailRecord",
+                        columns: ["accountId", "mailbox", "id"],
+                        onDelete: .cascade
+                    )
                 }
             })
     }

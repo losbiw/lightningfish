@@ -8,6 +8,8 @@ import SwiftUI
 struct ContentView: View {
     @Environment(SessionManager.self) private var session: SessionManager
     @Environment(AccountManager.self) private var accountManager: AccountManager
+    @Environment(NetworkMonitor.self) private var networkMonitor: NetworkMonitor
+    @Environment(\.scenePhase) private var scenePhase
     @State private var failure: Failure?
 
     @State private var isSetupShown: Bool = false
@@ -32,6 +34,15 @@ struct ContentView: View {
                 } catch {
                     failure = Failure(error, title: "Couldn't refresh your sign-ins")
                 }
+                await session.syncPendingAndOffline()
+            }
+            .onChange(of: networkMonitor.isConnected) {
+                guard networkMonitor.isConnected else { return }
+                Task { await session.syncPendingAndOffline() }
+            }
+            .onChange(of: scenePhase) {
+                guard scenePhase == .active else { return }
+                Task { await session.syncPendingAndOffline() }
             }
             .onChange(of: accountManager.allAccounts) {
                 do {

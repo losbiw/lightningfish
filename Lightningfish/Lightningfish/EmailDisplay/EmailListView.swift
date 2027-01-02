@@ -163,6 +163,13 @@ struct EmailListView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     VStack {
+                        if session.currentSyncStatus == .offline {
+                            Text("Offline — showing cached messages")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal)
+                        }
                         List(selection: $selection) {
                             if isDraftsMailbox {
                                 ForEach(localDrafts) { stored in
@@ -213,6 +220,7 @@ struct EmailListView: View {
                         }
                         .refreshable {
                             await performLoad(reset: true)
+                            await session.syncPendingAndOffline()
                         }
 
                         if hasMore {

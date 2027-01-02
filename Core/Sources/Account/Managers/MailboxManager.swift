@@ -19,6 +19,8 @@ public final class MailboxManager {
     public private(set) var emails: [String: [Email]] = [:]
     /// Whether older messages remain on the server for each mailbox.
     public private(set) var hasMore: [String: Bool] = [:]
+    /// The current freshness/connectivity state for this account.
+    public private(set) var syncStatus: SyncStatus = .idle
     /// Manages folders corresponding to mailboxes.
     public let folderManager: FolderManager
 
@@ -49,22 +51,38 @@ public final class MailboxManager {
         mailboxes.first(where: { $0.id == id })
     }
 
+    /// Drops in-memory message lists after the local cache is cleared.
+    public func clearLoadedEmails() {
+        emails.removeAll()
+        hasMore.removeAll()
+    }
+
     /// Loads one message's full body, using the local cache when available.
     public func emailWithBody(for uid: UID, in mailbox: Mailbox) async throws -> Email? {
-        if let cached = try store.loadEmailBody(for: uid, in: mailbox.name, accountId: account.id), cached.body != nil {
+        let cached = try store.loadEmailBody(for: uid, in: mailbox.name, accountId: account.id)
+        if let cached, cached.body != nil {
             return cached
         }
 
-        switch account.emailProtocol {
-        case .imap:
-            let client: IMAPClient = try await account.imapClient
-            let status: IMAP.Mailbox.Status = try await client.select(mailbox: IMAP.Mailbox.Name(mailbox.name))
-            let message: Message = try await client.fetch(uid: uid)  // fetches the entire body by default
-            let email = Email(message, mailboxName: mailbox.name, uidValidity: status.uidValidity)
-            try store.cacheEmails(in: mailbox.name, accountId: account.id, emails: [email])
-            return email
-        case .jmap:
-            return nil
+        do {
+            switch account.emailProtocol {
+            case .imap:
+                let client: IMAPClient = try await account.imapClient
+                let status: IMAP.Mailbox.Status = try await client.select(mailbox: IMAP.Mailbox.Name(mailbox.name))
+                let message: Message = try await client.fetch(uid: uid)  // fetches the entire body by default
+                let email = Email(message, mailboxName: mailbox.name, uidValidity: status.uidValidity)
+                try store.cacheEmails(in: mailbox.name, accountId: account.id, emails: [email])
+                syncStatus = .upToDate
+                return email
+            case .jmap:
+                return nil
+            }
+        } catch {
+            if let cached, isConnectivityFailure(error) {
+                syncStatus = .offline
+                return cached
+            }
+            throw error
         }
     }
 
@@ -95,7 +113,25 @@ public final class MailboxManager {
     /// Page 0 replaces the mailbox's list with the newest page; later pages add the next older page without
     /// duplicating messages already loaded. Returns the complete list loaded so far.
     public func loadEmails(in mailbox: Mailbox, page: Int = 0) async throws -> [Email] {
-        let result: Account.EmailPage = try await account.emailPage(in: mailbox, page: page)
+        let result: Account.EmailPage
+        do {
+            syncStatus = .syncing
+            result = try await account.emailPage(in: mailbox, page: page)
+            syncStatus = .upToDate
+        } catch {
+            let cached: [Email] = try store.loadEmails(for: mailbox.name, accountId: account.id)
+            if !cached.isEmpty {
+                syncStatus = .offline
+                let limit: Int = Account.visibleLimit
+                let count: Int = min(cached.count, (page + 1) * limit)
+                let loaded: [Email] = Array(cached.prefix(count))
+                self.emails[mailbox.name] = loaded
+                self.hasMore[mailbox.name] = count < cached.count
+                return loaded
+            }
+            syncStatus = .error("\(error)")
+            throw error
+        }
         let serverEmails: [Email] = result.emails
 
         // A different UIDVALIDITY means the mailbox's UIDs were reassigned; cached messages no longer refer to the
@@ -121,6 +157,16 @@ public final class MailboxManager {
         }
         self.emails[mailbox.name] = merged
         self.hasMore[mailbox.name] = result.hasMore
+        if let uidValidity = serverEmails.compactMap(\.uidValidity).first {
+            var state: MailboxSyncStateRecord =
+                (try? store.loadMailboxSyncState(accountId: account.id, mailbox: mailbox.name))
+                ?? MailboxSyncStateRecord(accountID: account.id, mailbox: mailbox.name)
+            state.uidValidity = UInt32(uidValidity)
+            state.lastSyncAt = Date()
+            state.lastAttemptAt = Date()
+            state.lastError = nil
+            try? store.saveMailboxSyncState(state)
+        }
         return merged
     }
 
@@ -131,7 +177,24 @@ public final class MailboxManager {
 
     /// Adds or removes flags on messages, updating both the server and the cached copy.
     public func setFlags(_ flags: Set<UnifiedFlag>, add: Bool, on emails: [Email], in mailbox: Mailbox) async throws {
-        try await account.setFlags(flags, add: add, for: emails, in: mailbox)
+        let uids: [UInt32] = emails.compactMap { $0.uid?.rawValue }
+        do {
+            try await account.setFlags(flags, add: add, for: emails, in: mailbox)
+            syncStatus = .upToDate
+        } catch {
+            guard isConnectivityFailure(error), !uids.isEmpty else { throw error }
+            syncStatus = .offline
+            enqueue(
+                .flags,
+                mailbox: mailbox.name,
+                payload: FlagOperationPayload(
+                    mailbox: mailbox.name,
+                    uids: uids,
+                    flags: Array(flags),
+                    add: add
+                )
+            )
+        }
         let changedIDs: Set<String> = Set(emails.map(\.id))
         var updated: [Email] = []
         for var email in emails {
@@ -157,7 +220,24 @@ public final class MailboxManager {
 
     /// Adds or removes labels on messages, updating the server, local cache, and cached list.
     public func setLabels(_ labels: [MessageLabel], add: Bool, on emails: [Email], in mailbox: Mailbox) async throws {
-        try await account.setLabels(labels, add: add, for: emails, in: mailbox)
+        let uids: [UInt32] = emails.compactMap { $0.uid?.rawValue }
+        do {
+            try await account.setLabels(labels, add: add, for: emails, in: mailbox)
+            syncStatus = .upToDate
+        } catch {
+            guard isConnectivityFailure(error), !uids.isEmpty else { throw error }
+            syncStatus = .offline
+            enqueue(
+                .labels,
+                mailbox: mailbox.name,
+                payload: LabelOperationPayload(
+                    mailbox: mailbox.name,
+                    uids: uids,
+                    labels: labels,
+                    add: add
+                )
+            )
+        }
         let tokens: Set<String> = Set(labels.map(\.rawToken))
         let changedIDs: Set<String> = Set(emails.map(\.id))
         var updated: [Email] = []
@@ -184,7 +264,23 @@ public final class MailboxManager {
 
     /// Moves messages to another mailbox, updating the server, local cache, and cached list.
     public func move(_ emails: [Email], from mailbox: Mailbox, to destination: Mailbox) async throws {
-        try await account.move(emails, from: mailbox, to: destination)
+        let uids: [UInt32] = emails.compactMap { $0.uid?.rawValue }
+        do {
+            try await account.move(emails, from: mailbox, to: destination)
+            syncStatus = .upToDate
+        } catch {
+            guard isConnectivityFailure(error), !uids.isEmpty else { throw error }
+            syncStatus = .offline
+            enqueue(
+                .move,
+                mailbox: mailbox.name,
+                payload: MoveOperationPayload(
+                    fromMailbox: mailbox.name,
+                    toMailbox: destination.name,
+                    uids: uids
+                )
+            )
+        }
         let ids: Set<String> = Set(emails.map(\.id))
         try store.deleteEmails(withIDs: ids, in: mailbox.name, accountId: account.id)
         self.emails[mailbox.name]?.removeAll { ids.contains($0.id) }
@@ -192,10 +288,35 @@ public final class MailboxManager {
 
     /// Permanently deletes messages from a mailbox, updating the server, local cache, and cached list.
     public func delete(_ emails: [Email], from mailbox: Mailbox) async throws {
-        try await account.delete(emails, in: mailbox)
+        let uids: [UInt32] = emails.compactMap { $0.uid?.rawValue }
+        do {
+            try await account.delete(emails, in: mailbox)
+            syncStatus = .upToDate
+        } catch {
+            guard isConnectivityFailure(error), !uids.isEmpty else { throw error }
+            syncStatus = .offline
+            enqueue(
+                .delete,
+                mailbox: mailbox.name,
+                payload: DeleteOperationPayload(mailbox: mailbox.name, uids: uids)
+            )
+        }
         let ids: Set<String> = Set(emails.map(\.id))
         try store.deleteEmails(withIDs: ids, in: mailbox.name, accountId: account.id)
         self.emails[mailbox.name]?.removeAll { ids.contains($0.id) }
+    }
+
+    private func enqueue<T: Encodable>(_ kind: PendingOperationKind, mailbox: String?, payload: T) {
+        guard let data = try? JSONEncoder().encode(payload),
+            let string = String(data: data, encoding: .utf8)
+        else { return }
+        try? store.savePendingOperation(
+            PendingOperationRecord(
+                accountID: account.id,
+                mailbox: mailbox,
+                kind: kind.rawValue,
+                payload: string
+            ))
     }
 
     /// Create a new mailbox with the given name.
@@ -316,7 +437,21 @@ public final class MailboxManager {
 
     /// Refresh the list of mailboxes from the server, then rebuild the folder tree.
     public func refreshMailboxes() async throws {
-        mailboxes = try await account.mailboxes(previous: mailboxes)
-        await folderManager.refreshFolders(mailboxes: mailboxes)
+        do {
+            mailboxes = try await account.mailboxes(previous: mailboxes)
+            try? store.saveMailboxes(mailboxes, accountId: account.id)
+            await folderManager.refreshFolders(mailboxes: mailboxes)
+            syncStatus = .upToDate
+        } catch {
+            let cached: [Mailbox] = (try? store.loadMailboxes(accountId: account.id)) ?? []
+            if !cached.isEmpty {
+                mailboxes = cached
+                await folderManager.refreshFolders(mailboxes: cached)
+                syncStatus = .offline
+                return
+            }
+            syncStatus = .error("\(error)")
+            throw error
+        }
     }
 }

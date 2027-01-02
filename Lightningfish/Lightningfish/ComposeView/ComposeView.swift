@@ -85,8 +85,8 @@ struct ComposeView: View {
                 if draft.from.value.isEmpty, let address = account.emailAddress {
                     draft.from = address
                 }
-                try await account.send(draft)
-                if let draftID, let accountID = draft.accountID {
+                let queued: Bool = try await session.sendOrQueue(draft, accountID: id)
+                if !queued, let draftID, let accountID = draft.accountID {
                     try? await session.deleteDraft(id: draftID, accountID: accountID)
                 }
                 didSend = true

@@ -11,6 +11,7 @@ struct App: SwiftUI.App {
     @State private var session: SessionManager
     @State private var showAlert = false
     @State private var featureFlags: FeatureFlags = FeatureFlags(distribution: .current)
+    @State private var networkMonitor: NetworkMonitor = NetworkMonitor()
     @State private var failure: Failure?
 
     init() {
@@ -57,6 +58,7 @@ struct App: SwiftUI.App {
                     .environment(accountManager)
                     .environment(session)
                     .environment(featureFlags)
+                    .environment(networkMonitor)
                 if showAlert {
                     FeatureNotImplementedView()
                 }

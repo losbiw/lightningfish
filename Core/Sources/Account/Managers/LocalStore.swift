@@ -60,6 +60,10 @@ extension LocalStore {
     public func deleteAccount(_ id: UUID) throws {
         let _ = try dbQueue.write { db in
             let accountId: String = id.uuidString
+            try MailboxRecord.filter(Column("accountId") == accountId).deleteAll(db)
+            try MailboxSyncStateRecord.filter(Column("accountId") == accountId).deleteAll(db)
+            try PendingOperationRecord.filter(Column("accountId") == accountId).deleteAll(db)
+            try OfflineSettingRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try DraftAttachmentRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try DraftRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try EmailLabelRecord.filter(Column("accountId") == accountId).deleteAll(db)
@@ -73,6 +77,10 @@ extension LocalStore {
 
     public func deleteAllAccounts() throws {
         let _ = try dbQueue.write { db in
+            try MailboxRecord.deleteAll(db)
+            try MailboxSyncStateRecord.deleteAll(db)
+            try PendingOperationRecord.deleteAll(db)
+            try OfflineSettingRecord.deleteAll(db)
             try DraftAttachmentRecord.deleteAll(db)
             try DraftRecord.deleteAll(db)
             try EmailLabelRecord.deleteAll(db)
@@ -314,6 +322,90 @@ extension LocalStore {
             try EmailRecord
                 .filter(Column("accountId") == accountId && Column("mailbox") == mailbox)
                 .deleteAll(db)
+        }
+    }
+}
+
+// MARK: Offline DB methods
+extension LocalStore {
+    public func saveMailboxes(_ mailboxes: [Mailbox], accountId: UUID) throws {
+        try dbQueue.write { db in
+            try MailboxRecord.filter(Column("accountId") == accountId.uuidString).deleteAll(db)
+            for mailbox in mailboxes {
+                try MailboxRecord(accountID: accountId, mailbox: mailbox).insert(db)
+            }
+        }
+    }
+
+    public func loadMailboxes(accountId: UUID) throws -> [Mailbox] {
+        try dbQueue.read { db in
+            try MailboxRecord
+                .filter(Column("accountId") == accountId.uuidString)
+                .fetchAll(db)
+                .map(\.mailbox)
+        }
+    }
+
+    public func saveMailboxSyncState(_ state: MailboxSyncStateRecord) throws {
+        try dbQueue.write { db in
+            try state.save(db)
+        }
+    }
+
+    public func loadMailboxSyncState(accountId: UUID, mailbox: String) throws -> MailboxSyncStateRecord? {
+        try dbQueue.read { db in
+            try MailboxSyncStateRecord
+                .filter(Column("accountId") == accountId.uuidString && Column("mailbox") == mailbox)
+                .fetchOne(db)
+        }
+    }
+
+    public func loadMailboxSyncStates(accountId: UUID) throws -> [MailboxSyncStateRecord] {
+        try dbQueue.read { db in
+            try MailboxSyncStateRecord
+                .filter(Column("accountId") == accountId.uuidString)
+                .fetchAll(db)
+        }
+    }
+
+    public func savePendingOperation(_ operation: PendingOperationRecord) throws {
+        try dbQueue.write { db in
+            try operation.save(db)
+        }
+    }
+
+    public func loadPendingOperations(accountId: UUID) throws -> [PendingOperationRecord] {
+        try dbQueue.read { db in
+            try PendingOperationRecord
+                .filter(Column("accountId") == accountId.uuidString)
+                .order(Column("createdAt"))
+                .fetchAll(db)
+        }
+    }
+
+    public func deletePendingOperation(id: String) throws {
+        try dbQueue.write { db in
+            let _ = try PendingOperationRecord.deleteOne(db, id: id)
+        }
+    }
+
+    public func updatePendingOperation(_ operation: PendingOperationRecord) throws {
+        try dbQueue.write { db in
+            try operation.update(db)
+        }
+    }
+
+    public func loadOfflineSetting(accountId: UUID) throws -> OfflineSettingRecord? {
+        try dbQueue.read { db in
+            try OfflineSettingRecord
+                .filter(Column("accountId") == accountId.uuidString)
+                .fetchOne(db)
+        }
+    }
+
+    public func saveOfflineSetting(_ setting: OfflineSettingRecord) throws {
+        try dbQueue.write { db in
+            try setting.save(db)
         }
     }
 }
@@ -788,6 +880,57 @@ private struct LocalStoreMigrator {
                     on: "emailLabelRecord",
                     columns: ["accountId", "labelId"]
                 )
+            })
+
+        migrator.registerMigration(
+            "Create offline cache and queue tables",
+            migrate: { db in
+                try db.create(table: "mailboxRecord") { t in
+                    t.column("accountId").notNull()
+                    t.column("id").notNull()
+                    t.column("name").notNull()
+                    t.column("pathSeparator")
+                    t.column("role")
+                    t.column("isSubscribed").notNull()
+                    t.column("unreadEmails")
+                    t.column("totalEmails")
+                    t.column("parentID")
+                    t.column("mayCreateChild").notNull()
+                    t.column("mayRename").notNull()
+                    t.column("mayDelete").notNull()
+                    t.column("maySetKeywords").notNull()
+                    t.primaryKey(["accountId", "id"])
+                }
+                try db.create(table: "mailboxSyncStateRecord") { t in
+                    t.column("accountId").notNull()
+                    t.column("mailbox").notNull()
+                    t.column("uidValidity")
+                    t.column("uidNext")
+                    t.column("highestModSeq")
+                    t.column("lastSyncAt")
+                    t.column("lastAttemptAt")
+                    t.column("lastError")
+                    t.column("downloadsComplete").notNull()
+                    t.primaryKey(["accountId", "mailbox"])
+                }
+                try db.create(table: "pendingOperationRecord") { t in
+                    t.column("id").notNull().primaryKey()
+                    t.column("accountId").notNull()
+                    t.column("mailbox")
+                    t.column("kind").notNull()
+                    t.column("payload").notNull()
+                    t.column("createdAt").notNull()
+                    t.column("attemptCount").notNull()
+                    t.column("lastError")
+                    t.column("state").notNull()
+                }
+                try db.create(index: "pendingOperation_by_account_created", on: "pendingOperationRecord", columns: ["accountId", "createdAt"])
+                try db.create(table: "offlineSettingRecord") { t in
+                    t.column("accountId").notNull().primaryKey()
+                    t.column("keepMessagesOffline").notNull()
+                    t.column("downloadAttachments").notNull()
+                    t.column("updatedAt").notNull()
+                }
             })
     }
 

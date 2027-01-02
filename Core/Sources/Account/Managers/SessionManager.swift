@@ -107,6 +107,72 @@ public final class SessionManager {
         try syncAccounts()
     }
 
+    /// The current account's sync status.
+    public var currentSyncStatus: SyncStatus {
+        guard let account = selectedAccount,
+            let manager = unifiedMailboxManager.mailboxManager(for: account)
+        else { return .idle }
+        return manager.syncStatus
+    }
+
+    /// Flush queued offline operations and run any enabled offline downloads.
+    public func syncPendingAndOffline() async {
+        for account in accountManager.allAccounts {
+            await SyncEngine.shared.sync(account: account, store: store)
+        }
+    }
+
+    /// Sends a draft, or queues it for later when the network is unavailable.
+    ///
+    /// - Returns: `true` when the send was queued offline, `false` when it was sent immediately.
+    public func sendOrQueue(_ draft: EmailDraft, accountID: UUID) async throws -> Bool {
+        guard let account = accountManager.account(for: accountID) else {
+            throw AccountError.session(.noMailboxExists)
+        }
+        do {
+            try await account.send(draft)
+            return false
+        } catch {
+            guard isConnectivityFailure(error) else { throw error }
+            let id: UUID = try saveDraft(draft, id: draft.draftID, accountID: accountID)
+            let payload = try JSONEncoder().encode(SendOperationPayload(draftId: id.uuidString))
+            guard let string = String(data: payload, encoding: .utf8) else { throw error }
+            try store.savePendingOperation(
+                PendingOperationRecord(
+                    accountID: accountID,
+                    kind: PendingOperationKind.send.rawValue,
+                    payload: string
+                ))
+            return true
+        }
+    }
+
+    /// Whether the account is configured to retain all messages for offline reading.
+    public func keepMessagesOffline(accountID: UUID) -> Bool {
+        (try? store.loadOfflineSetting(accountId: accountID))?.keepMessagesOffline ?? false
+    }
+
+    /// Enables or disables full offline message downloads for an account.
+    public func setKeepMessagesOffline(_ enabled: Bool, accountID: UUID) throws {
+        var setting: OfflineSettingRecord =
+            (try? store.loadOfflineSetting(accountId: accountID))
+            ?? OfflineSettingRecord(accountID: accountID)
+        setting.keepMessagesOffline = enabled
+        setting.updatedAt = Date()
+        try store.saveOfflineSetting(setting)
+        if enabled, let account = accountManager.account(for: accountID) {
+            Task { await SyncEngine.shared.sync(account: account, store: store) }
+        }
+    }
+
+    /// Clears disposable cached message data for an account.
+    public func clearCachedMessages(accountID: UUID) throws {
+        try store.deleteCachedEmails(for: accountID)
+        if let manager = unifiedMailboxManager.mailboxManagers.first(where: { $0.account.id == accountID }) {
+            manager.clearLoadedEmails()
+        }
+    }
+
     /// Whether older messages remain in the selected mailbox after the pages loaded so far.
     public var hasMoreEmails: Bool {
         updateMailboxManagers()

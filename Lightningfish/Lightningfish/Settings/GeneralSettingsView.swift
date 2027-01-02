@@ -7,9 +7,11 @@ import SwiftUI
 
 struct GeneralSettingsView: View {
     @Environment(AccountManager.self) private var accountManager: AccountManager
+    @Environment(SessionManager.self) private var session: SessionManager
     @Environment(\.openURL) private var openURL: OpenURLAction
     @State private var failure: Failure?
     @State private var showAddAccount: Bool = false
+    @State private var offlineAccounts: [UUID: Bool] = [:]
 
     var body: some View {
         NavigationStack {
@@ -23,7 +25,26 @@ struct GeneralSettingsView: View {
                             Text(account.name)
                             Spacer()
                             Menu {
-                                Button(action: {
+                                Toggle("Keep messages offline", isOn: Binding(
+                                    get: { offlineAccounts[account.id] ?? session.keepMessagesOffline(accountID: account.id) },
+                                    set: { value in
+                                        offlineAccounts[account.id] = value
+                                        do {
+                                            try session.setKeepMessagesOffline(value, accountID: account.id)
+                                        } catch {
+                                            failure = Failure(error, title: "Couldn't update offline settings")
+                                        }
+                                    }
+                                ))
+                                Button("Clear cached messages") {
+                                    do {
+                                        try session.clearCachedMessages(accountID: account.id)
+                                    } catch {
+                                        failure = Failure(error, title: "Couldn't clear cached messages")
+                                    }
+                                }
+                                Divider()
+                                Button(role: .destructive, action: {
                                     do {
                                         try accountManager.delete(account)
                                     } catch {

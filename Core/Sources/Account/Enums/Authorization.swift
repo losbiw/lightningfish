@@ -34,13 +34,17 @@ public enum Authorization: CustomStringConvertible, Equatable, Sendable {
     public var password: String {
         switch self {
         case .basic(let user, let password):
-            "\(user):\(password)".data(using: .utf8)!.base64EncodedString()
+            if password.contains(":") {
+                // Use an unambiguous form so a password containing the legacy separator round-trips.
+                return "basic\u{0}\(user)\u{0}\(password)".data(using: .utf8)!.base64EncodedString()
+            }
+            return "\(user):\(password)".data(using: .utf8)!.base64EncodedString()
         case .oauth(_, let token, let refreshToken):
-            "\(token):\(token.tokenExpiration?.timeIntervalSince1970, default: "0"):\(refreshToken)"
+            return "\(token):\(token.tokenExpiration?.timeIntervalSince1970, default: "0"):\(refreshToken)"
                 .data(using: .utf8)!
                 .base64EncodedString()
         case .none:
-            ""
+            return ""
         }
     }
 
@@ -87,24 +91,50 @@ public enum Authorization: CustomStringConvertible, Equatable, Sendable {
     ///   - password: The password used for authorization.
     init(user: String, password: String?) {
         let password: String = password ?? ""
-        if !user.isEmpty,
+        guard !user.isEmpty,
             let data: Data = Data(base64Encoded: password),
-            let components: [String] = String(data: data, encoding: .utf8)?.components(separatedBy: ":")
-        {
-            switch components.count {
-            case 3:
-                let expDate: Date = Date(timeIntervalSince1970: TimeInterval(components[1]) ?? 0)
-                self = .oauth(user: user, token: .bearer(components[0], expDate), refresh: .refresh(components[2]))
-            case 2:
-                self = .basic(user: user, password: components[1])
-            default:
-                self = .none
-            }
-        } else {
+            let decoded: String = String(data: data, encoding: .utf8)
+        else {
             self = .none
+            return
         }
+
+        if decoded.hasPrefix("basic\u{0}") {
+            let components: [String] = decoded.components(separatedBy: "\u{0}")
+            if components.count == 3 {
+                self = .basic(user: user, password: components[2])
+                return
+            }
+        }
+
+        guard let colon: String.Index = decoded.firstIndex(of: ":") else {
+            self = .none
+            return
+        }
+        let storedToken: String = String(decoded[..<colon])
+        let remainder: String = String(decoded[decoded.index(after: colon)...])
+
+        if let separator: String.Index = remainder.firstIndex(of: ":") {
+            let expirationText: String = String(remainder[..<separator])
+            let refreshToken: String = String(remainder[remainder.index(after: separator)...])
+            if Double(expirationText) != nil {
+                let expDate: Date = Date(timeIntervalSince1970: TimeInterval(expirationText) ?? 0)
+                self = .oauth(user: user, token: .bearer(storedToken, expDate), refresh: .refresh(refreshToken))
+                return
+            }
+        }
+
+        self = .basic(user: user, password: remainder)
     }
 
     /// Required for `CustomStringConvertible` conformance.
-    public var description: String { value }
+    ///
+    /// Deliberately omits passwords and OAuth tokens so credentials aren't leaked in logs or error messages.
+    public var description: String {
+        switch self {
+        case .basic(let user, _): "Basic authorization for \(user)"
+        case .oauth(let user, _, _): "OAuth authorization for \(user)"
+        case .none: "No authorization"
+        }
+    }
 }

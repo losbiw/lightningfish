@@ -23,6 +23,7 @@ struct AuthorizationView: View {
     @Binding private var account: Account
     @Binding private var error: Error?
     @State private var password: String = ""
+    @State private var loadedPassword: Bool = false
     private let isEditable: Bool
 
     // MARK: View
@@ -36,9 +37,21 @@ struct AuthorizationView: View {
                 OAuthButton($account, error: $error)
             case .password:
                 PasswordField("account_server_settings_authentication_password_cleartext", text: $password)
-                    // TODO: Store the password when the account is saved, not on every keystroke, and skip an empty password (#606).
-                    .onChange(of: password) { account.password = password }
-                    .onAppear { password = account.password }
+                    .onAppear {
+                        password = account.password
+                        loadedPassword = true
+                    }
+                    .task(id: password) {
+                        guard loadedPassword, password != account.password else { return }
+                        try? await Task.sleep(for: .milliseconds(500))
+                        guard !Task.isCancelled, password != account.password else { return }
+                        account.password = password
+                    }
+                    .onDisappear {
+                        if loadedPassword, password != account.password {
+                            account.password = password
+                        }
+                    }
             case .none:
                 EmptyView()
             }

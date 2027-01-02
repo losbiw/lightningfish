@@ -3,6 +3,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
 
 import EmailAddress
+import Foundation
 import SwiftUI
 import WebKit
 import Account
@@ -284,10 +285,10 @@ struct AttachmentBlockView: View {
 
     var body: some View {
         VStack(alignment: .leading) {
-            Text("^[\(attachments.count) attachment](inflect: true)")
+            Text("^\(\(attachments.count)) attachment](inflect: true)")
                 .font(.footnote)
-            ForEach(attachments, id: \.self) { _ in
-                SingleAttachment()
+            ForEach(Array(attachments.enumerated()), id: \.offset) { _, attachment in
+                SingleAttachment(attachment)
             }
         }
 
@@ -295,20 +296,68 @@ struct AttachmentBlockView: View {
 }
 
 struct SingleAttachment: View {
-    init() {
-        //Do Stuff
+    init(_ attachment: EmailAttachment) {
+        self.attachment = attachment
+    }
+
+    private let attachment: EmailAttachment
+    @State private var fileURL: URL?
+
+    private var filename: String {
+        attachment.contentDisposition.file?.filename ?? "attachment"
+    }
+
+    private var sizeText: String {
+        ByteCountFormatter.string(fromByteCount: Int64(attachment.data.count), countStyle: .file)
+    }
+
+    private var iconName: String {
+        switch attachment.contentType {
+        case .image: "photo"
+        case .audio: "waveform"
+        case .video: "video"
+        case .text, .application: "doc"
+        default: "doc"
+        }
+    }
+
+    private func prepareFile() {
+        guard fileURL == nil else { return }
+        let safeName: String = filename.replacingOccurrences(of: "/", with: "_")
+        let directory: URL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let url: URL = directory.appendingPathComponent(safeName)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try attachment.data.write(to: url)
+            fileURL = url
+        } catch {
+            fileURL = nil
+        }
     }
 
     var body: some View {
         HStack {
-            Image(systemName: "photo")
+            Image(systemName: iconName)
                 .resizable()
-                .frame(width: 56, height: 44)
+                .scaledToFit()
+                .frame(width: 32, height: 40)
                 .foregroundStyle(.gray)
             VStack(alignment: .leading) {
-                Text("rockFlying.png")
-                Text("1.78 MB")
+                Text(filename)
+                    .lineLimit(1)
+                Text(sizeText)
             }.font(.footnote)
+            Spacer()
+            if let fileURL {
+                ShareLink(item: fileURL) {
+                    Label("Open", systemImage: "square.and.arrow.up")
+                        .labelStyle(.iconOnly)
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+        .task {
+            prepareFile()
         }
     }
 }

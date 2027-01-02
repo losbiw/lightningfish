@@ -16,6 +16,7 @@ struct EmailListView: View {
     @State private var hasMore: Bool = false
     @State private var hasLoaded: Bool = false
     @State private var isLoading: Bool = false
+    @State private var sortStrategy: SortStrategy = .date
 
     // MARK: UI State
     @State private var showDrawer = false
@@ -25,10 +26,29 @@ struct EmailListView: View {
     #endif
     @State var failure: Failure?
 
+    private var sortedEmails: [Email] {
+        switch sortStrategy {
+        case .date:
+            return emails.sorted {
+                ($0.received ?? $0.sent ?? .distantPast, $0.id) > ($1.received ?? $1.sent ?? .distantPast, $1.id)
+            }
+        case .status:
+            return emails.sorted {
+                if $0.unread != $1.unread { return $0.unread }
+                return ($0.received ?? $0.sent ?? .distantPast) > ($1.received ?? $1.sent ?? .distantPast)
+            }
+        case .hasAttachments:
+            return emails.sorted {
+                let left = !($0.body?.attachments.isEmpty ?? true)
+                let right = !($1.body?.attachments.isEmpty ?? true)
+                if left != right { return left }
+                return ($0.received ?? $0.sent ?? .distantPast) > ($1.received ?? $1.sent ?? .distantPast)
+            }
+        }
+    }
+
     func sortEmails(by strategy: SortStrategy) {
-        //Not yet implemented
-        AlertManager.shared.showAlert = true
-        AlertManager.shared.alertTitle = "Sort Emails"
+        sortStrategy = strategy
     }
 
     func selectAll() {
@@ -114,7 +134,7 @@ struct EmailListView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     VStack {
-                        List(emails, id: \.id, selection: $selection) { email in
+                        List(sortedEmails, id: \.id, selection: $selection) { email in
                             NavigationLink {
                                 ReadEmailView(email)
                             } label: {

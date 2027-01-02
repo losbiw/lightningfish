@@ -16,6 +16,7 @@ struct EmailCellView: View {
     // For alignment, bool check likely not final
     let unread: Bool
     let pinned: Bool
+    let answered: Bool
     let hasAttachment: Bool
     let isThread: Bool
 
@@ -23,14 +24,15 @@ struct EmailCellView: View {
         let from = email.from.first?.addresses.first
         self.sender = from?.label ?? from?.value ?? ""
         self.subject = email.subject ?? ""
-        // FIXME: fetch the preview independently somewhere or make a separate field for it
-        self.preview = email.preview
-        self.dateSent = email.sent
+        let preview: String? = email.preview ?? email.body?.preview ?? email.body?.text
+            ?? email.body?.html(.stripped)
+        self.preview = preview?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.dateSent = email.sent ?? email.received
         self.isThread = email.threadID.count > 0
 
-        // TODO: check flags
         self.unread = email.unread
-        self.hasAttachment = email.body?.attachments != nil
+        self.answered = email.flags.contains(.answered)
+        self.hasAttachment = !(email.body?.attachments.isEmpty ?? true)
         self.pinned = email.pinned
     }
 
@@ -76,6 +78,11 @@ struct EmailCellView: View {
                     .fontWeight(unread ? .semibold : .regular)
 
                 Spacer()
+
+                if answered {
+                    Image(systemName: "arrowshape.turn.up.left")
+                        .foregroundColor(.muted)
+                }
 
                 if hasAttachment {
                     Image(systemName: "paperclip")

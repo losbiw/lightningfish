@@ -54,13 +54,21 @@ public final class SessionManager {
     /// Loads persisted session state; call once when the app starts.
     public func load() throws {
         try preferences.load()
-        try ensureSelectedAccount()
-        updateMailboxManagers()
+        try syncAccounts()
+    }
+
+    /// Keeps account selection and mailbox managers in sync with the accounts.
+    ///
+    /// Call this whenever accounts are added, changed, or removed. The selected account is kept when it still exists,
+    /// otherwise the first account is selected (or the selection is cleared when there are no accounts).
+    public func syncAccounts() throws {
+        try preferences.syncAccounts(accountManager.allAccounts)
+        unifiedMailboxManager.update(accounts: accountManager.allAccounts)
     }
 
     /// Brings the per-account mailbox managers in line with the current accounts.
     public func updateMailboxManagers() {
-        unifiedMailboxManager.update(accounts: accountManager.allAccounts)
+        try? syncAccounts()
     }
 
     /// Selects an account and makes it the current one.
@@ -92,8 +100,7 @@ public final class SessionManager {
         guard let selectedAccount else { return }
 
         try accountManager.delete(selectedAccount)
-        try ensureSelectedAccount()
-        updateMailboxManagers()
+        try syncAccounts()
         // TODO: delete messages from the local DB here
     }
 
@@ -131,16 +138,7 @@ public final class SessionManager {
 
     }
 
-    private func ensureSelectedAccount() throws {
-        if let selectedAccountId = preferences.selectedAccountId,
-            accountManager.account(for: selectedAccountId) != nil
-        {
-            return
-        }
-        if let firstAccount = accountManager.allAccounts.first {
-            try preferences.selectAccount(firstAccount.id)
-        }
-    }
+
 }
 
 public enum SessionError: Error, CustomStringConvertible {

@@ -33,6 +33,13 @@ struct ContentView: View {
                     failure = Failure(error, title: "Couldn't refresh your sign-ins")
                 }
             }
+            .onChange(of: accountManager.allAccounts) {
+                do {
+                    try session.syncAccounts()
+                } catch {
+                    failure = Failure(error, title: "Couldn't update your accounts")
+                }
+            }
             .errorAlert($failure)
         }
     }

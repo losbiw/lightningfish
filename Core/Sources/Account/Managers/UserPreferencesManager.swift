@@ -37,7 +37,7 @@ public final class UserPreferencesManager {
         return preferences.selectedMailboxByAccount[selectedAccountId] ?? "INBOX"
     }
 
-    public func selectAccount(_ id: UUID) throws {
+    public func selectAccount(_ id: UUID?) throws {
         let fallbackId = preferences.selectedAccountId
 
         preferences.selectedAccountId = id
@@ -45,6 +45,39 @@ public final class UserPreferencesManager {
             try store.savePreferences(preferences)
         } catch {
             preferences.selectedAccountId = fallbackId
+            throw AccountError(error)
+        }
+    }
+
+    /// Bring the stored selection in line with the accounts that still exist.
+    ///
+    /// Removes mailbox selections for deleted accounts and selects the first account when the selected one is gone,
+    /// or clears the selection when no accounts remain. Does nothing when everything already matches.
+    ///
+    /// - Parameter accounts: Every account currently in the account manager.
+    public func syncAccounts(_ accounts: [Account]) throws {
+        let accountIds = Set(accounts.map(\.id))
+        let previous = preferences
+        var updated = previous
+
+        updated.selectedMailboxByAccount = updated.selectedMailboxByAccount.filter { accountIds.contains($0.key) }
+        if let selected = updated.selectedAccountId, !accountIds.contains(selected) {
+            updated.selectedAccountId = accounts.first?.id
+        } else if updated.selectedAccountId == nil {
+            updated.selectedAccountId = accounts.first?.id
+        }
+
+        guard updated.selectedAccountId != previous.selectedAccountId
+            || updated.selectedMailboxByAccount != previous.selectedMailboxByAccount
+        else {
+            return
+        }
+
+        preferences = updated
+        do {
+            try store.savePreferences(preferences)
+        } catch {
+            preferences = previous
             throw AccountError(error)
         }
     }

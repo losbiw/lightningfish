@@ -35,13 +35,13 @@ public struct LocalStore {
 
     public func loadPreferences() throws -> UserPreferences? {
         try dbQueue.read { db in
-            try UserPreferences.find(db, id: "1")
+            try UserPreferences.fetchOne(db, id: "1")
         }
     }
 
     public func savePreferences(_ preferences: UserPreferences) throws {
         try dbQueue.write { db in
-            try preferences.save(db)
+            try preferences.insert(db, onConflict: .replace)
         }
     }
 

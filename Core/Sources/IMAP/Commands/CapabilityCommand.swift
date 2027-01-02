@@ -43,9 +43,18 @@ class CapabilityHandler: IMAPCommandHandler, @unchecked Sendable {
         switch response {
         case .tagged(let taggedResponse):
             switch taggedResponse.state {
-            case .bad(let text), .no(let text):
+            case .bad(let text):
                 promise.fail(IMAPError.commandFailed(text.text))
-            case .ok:
+            case .no(let text):
+                if text.code == .unavailable {
+                    promise.fail(IMAPError.serverUnavailable(text.text))
+                } else {
+                    promise.fail(IMAPError.commandFailed(text.text))
+                }
+            case .ok(let text):
+                if case .capability(let list)? = text.code {
+                    capabilities = list.map { Capability($0) }
+                }
                 promise.succeed(capabilities)
             }
         case .untagged(let payload):

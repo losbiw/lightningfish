@@ -28,6 +28,8 @@ public enum IMAPError: Error, CustomStringConvertible, Equatable {
     case commandNotSupported(_ description: String)
     case notConnected
     case serverDisconnected
+    /// The server is temporarily unable to serve requests, such as when it answers `[UNAVAILABLE]`.
+    case serverUnavailable(_ description: String)
     case timedOut(seconds: Int64)
     case underlying(_ error: Error)  // Wrap NIO errors
     case unexpectedResponse(_ description: String)
@@ -108,6 +110,7 @@ public enum IMAPError: Error, CustomStringConvertible, Equatable {
         case .commandFailed(let description): "\(description.capitalized(.sentence))"
         case .notConnected: "Not connected"
         case .serverDisconnected: "Server disconnected"
+        case .serverUnavailable(let description): "Server temporarily unavailable: \(description)"
         case .timedOut(let seconds): "Timed out after \(seconds) \(seconds == 1 ? "second" : "seconds")"
         case .underlying(let error): "Underlying error: \(error.localizedDescription)"
         case .unexpectedResponse(let description): "Unexpected response: \(description)"

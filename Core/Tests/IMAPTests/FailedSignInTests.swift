@@ -84,7 +84,7 @@ struct FailedSignInTests {
         let server = try await ScriptedIMAPServer(capabilities: "IMAP4rev1 SASL-IR AUTH=XOAUTH2", authenticate: "BAD", login: "OK")
         let client: IMAPClient = try await server.connectedClient()
         let input: Authentication = .plain("user@example.com", password: "secret")
-        let expected: [String] = ["CAPABILITY", "LOGIN"]
+        let expected: [String] = ["CAPABILITY", "LOGIN", "CAPABILITY"]
 
         // Act
         try? await client.authenticate(input)

@@ -103,11 +103,11 @@ public class IMAPClient {
         case .oauthbearer:
             try isSupported(.authenticate(.oauthBearer))
             let capabilities: [Capability] = try await execute(command: AuthenticateCommand(authentication))
-            merge(capabilities: capabilities)
+            try await applyPostAuthCapabilities(capabilities)
         case .xoauth2:
             try isSupported(.authenticate(.xoauth2))
             let capabilities: [Capability] = try await execute(command: AuthenticateCommand(authentication))
-            merge(capabilities: capabilities)
+            try await applyPostAuthCapabilities(capabilities)
         case .plain(let user, let password):
             do {
                 // Only a mechanism the server lists: "The server SHOULD list its supported authentication mechanisms
@@ -117,7 +117,7 @@ public class IMAPClient {
                 try isSupported(.authenticate(.plain))
                 try isSupported(.saslIR)
                 let capabilities: [Capability] = try await execute(command: AuthenticateCommand(authentication))
-                merge(capabilities: capabilities)
+                try await applyPostAuthCapabilities(capabilities)
             } catch IMAPError.capabilityNotSupported, IMAPError.authenticationFailed {
                 // `LOGIN` only when `AUTHENTICATE` wasn't sent (no `AUTH=PLAIN` or `SASL-IR`) or the server ended it
                 // with `NO`, which
@@ -183,7 +183,7 @@ public class IMAPClient {
     public func login(username: String, password: String) async throws {
         logger?.info("Logging in \(username)…")
         let capabilities: [Capability] = try await execute(command: LoginCommand(username: username, password: password))
-        merge(capabilities: capabilities)
+        try await applyPostAuthCapabilities(capabilities)
     }
 
     /// Log out from connected IMAP ``Server``; leave active NIO channel connection intact.
@@ -506,13 +506,14 @@ public class IMAPClient {
         logger?.info("Channel reset; ready to connect")
     }
 
-    private func merge(capabilities: [Capability]) {
-        guard !capabilities.isEmpty else { return }
-        logger?.info("Merging capabilities…")
-        for capability in capabilities {
-            self.capabilities.insert(capability)
+    /// Replace the pre-auth capability list with the one announced after sign-in, or request it when none was sent.
+    private func applyPostAuthCapabilities(_ capabilities: [Capability]) async throws {
+        if capabilities.isEmpty {
+            try await refreshCapabilities()
+        } else {
+            self.capabilities = Set(capabilities)
+            logger?.info("Capabilities after sign-in: \(self.capabilities)")
         }
-        logger?.info("Capabilities: \(self.capabilities)")
     }
 
     // Completes when the most recently queued command finishes; see `execute(command:)`. A lock, not actor isolation,

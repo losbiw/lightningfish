@@ -17,6 +17,7 @@ public final class SessionManager {
     private let store: LocalStore
     private let preferences: UserPreferencesManager
     private let unifiedMailboxManager: UnifiedMailboxManager
+    public let draftManager: DraftManager
 
     public var selectedAccount: Account? {
         guard let selectedAccountId = preferences.selectedAccountId else {
@@ -49,6 +50,7 @@ public final class SessionManager {
         self.store = store
         self.preferences = UserPreferencesManager(store: store, accounts: accountManager.allAccounts)
         self.unifiedMailboxManager = UnifiedMailboxManager(store: store)
+        self.draftManager = DraftManager(store: store)
     }
 
     /// Loads persisted session state; call once when the app starts.
@@ -132,6 +134,62 @@ public final class SessionManager {
         }
 
         return try await mailboxManager.loadEmails(in: mailbox, page: page)
+    }
+
+    /// Saves a local draft and returns its stable ID.
+    @discardableResult
+    public func saveDraft(_ draft: EmailDraft, id: UUID? = nil, accountID: UUID? = nil) throws -> UUID {
+        guard let accountID = accountID ?? draft.accountID ?? selectedAccount?.id else {
+            throw AccountError.session(.noMailboxExists)
+        }
+        var value = draft
+        if value.accountID == nil { value.accountID = accountID }
+        return try draftManager.save(value, id: id, accountID: accountID)
+    }
+
+    /// Loads a local draft for compose.
+    public func loadDraft(id: UUID, accountID: UUID) throws -> StoredDraft? {
+        try draftManager.load(id: id, accountID: accountID)
+    }
+
+    /// Best-effort synchronization of a draft to the account's Drafts mailbox.
+    public func syncDraftToServer(id: UUID, accountID: UUID) async throws {
+        guard let account = accountManager.account(for: accountID),
+            let stored = try draftManager.load(id: id, accountID: accountID)
+        else { return }
+        let manager = try mailboxManager(for: accountID)
+        if manager.mailboxes.isEmpty { try await manager.refreshMailboxes() }
+        guard let draftsMailbox = manager.mailboxes.first(where: { $0.role == .drafts })
+            ?? manager.mailboxes.first(where: { $0.name.localizedCaseInsensitiveContains("draft") })
+        else {
+            return  // Keep the draft local-only when the server has no Drafts mailbox.
+        }
+        let result = try await account.appendDraft(stored.draft, to: draftsMailbox)
+        if let oldUID = stored.record.serverUID, let oldMailbox = stored.record.serverMailbox {
+            let old = Email(uid: UID(rawValue: oldUID), mailboxName: oldMailbox, id: "\(stored.record.id)-old")
+            try? await account.delete([old], in: Mailbox(oldMailbox))
+        }
+        try draftManager.updateSyncState(
+            id: id,
+            accountID: accountID,
+            syncState: .synced,
+            serverMailbox: draftsMailbox.name,
+            serverUID: result.uid?.rawValue,
+            uidValidity: result.uidValidity.map { UInt32($0) }
+        )
+    }
+
+    /// Deletes a local draft and its server copy, if one exists.
+    public func deleteDraft(id: UUID, accountID: UUID) async throws {
+        let record = try draftManager.load(id: id, accountID: accountID)?.record
+        try draftManager.delete(id: id, accountID: accountID)
+        guard let record,
+            let uid = record.serverUID,
+            let mailboxName = record.serverMailbox,
+            let account = accountManager.account(for: accountID)
+        else { return }
+        let email = Email(uid: UID(rawValue: uid), mailboxName: mailboxName, id: "\(record.id)-old")
+        try? await account.delete([email], in: Mailbox(mailboxName))
     }
 
     /// Creates a folder on an account, optionally inside a parent folder.

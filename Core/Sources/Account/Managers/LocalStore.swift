@@ -60,6 +60,8 @@ extension LocalStore {
     public func deleteAccount(_ id: UUID) throws {
         let _ = try dbQueue.write { db in
             let accountId: String = id.uuidString
+            try DraftAttachmentRecord.filter(Column("accountId") == accountId).deleteAll(db)
+            try DraftRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try EmailAttachmentRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try EmailBodyRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try EmailRecord.filter(Column("accountId") == accountId).deleteAll(db)
@@ -69,6 +71,8 @@ extension LocalStore {
 
     public func deleteAllAccounts() throws {
         let _ = try dbQueue.write { db in
+            try DraftAttachmentRecord.deleteAll(db)
+            try DraftRecord.deleteAll(db)
             try EmailAttachmentRecord.deleteAll(db)
             try EmailBodyRecord.deleteAll(db)
             try EmailRecord.deleteAll(db)
@@ -260,14 +264,79 @@ extension LocalStore {
     }
 }
 
+// MARK: Draft DB methods
+extension LocalStore {
+    public func saveDraft(_ record: DraftRecord, attachments: [EmailAttachment]) throws {
+        try dbQueue.write { db in
+            try record.save(db)
+            try DraftAttachmentRecord
+                .filter(Column("accountId") == record.accountId && Column("draftId") == record.id)
+                .deleteAll(db)
+            for (ordinal, attachment) in attachments.enumerated() {
+                let attachmentRecord = DraftAttachmentRecord(
+                    attachment,
+                    accountId: UUID(uuidString: record.accountId) ?? UUID(),
+                    draftId: UUID(uuidString: record.id) ?? UUID(),
+                    ordinal: ordinal
+                )
+                try attachmentRecord.insert(db)
+            }
+        }
+    }
+
+    public func loadDraft(id: UUID, accountId: UUID) throws -> DraftRecord? {
+        try dbQueue.read { db in
+            try DraftRecord
+                .filter(Column("id") == id.uuidString && Column("accountId") == accountId.uuidString)
+                .fetchOne(db)
+        }
+    }
+
+    public func loadDrafts(accountId: UUID) throws -> [DraftRecord] {
+        try dbQueue.read { db in
+            try DraftRecord
+                .filter(Column("accountId") == accountId.uuidString)
+                .order(Column("updatedAt").desc)
+                .fetchAll(db)
+        }
+    }
+
+    public func loadDraftAttachments(id: UUID, accountId: UUID) throws -> [EmailAttachment] {
+        try dbQueue.read { db in
+            try DraftAttachmentRecord
+                .filter(Column("draftId") == id.uuidString && Column("accountId") == accountId.uuidString)
+                .order(Column("ordinal"))
+                .fetchAll(db)
+                .map(\.attachment)
+        }
+    }
+
+    public func deleteDraft(id: UUID, accountId: UUID) throws {
+        try dbQueue.write { db in
+            try DraftAttachmentRecord
+                .filter(Column("draftId") == id.uuidString && Column("accountId") == accountId.uuidString)
+                .deleteAll(db)
+            try DraftRecord
+                .filter(Column("id") == id.uuidString && Column("accountId") == accountId.uuidString)
+                .deleteAll(db)
+        }
+    }
+
+    public func updateDraft(_ record: DraftRecord) throws {
+        try dbQueue.write { db in
+            try record.update(db)
+        }
+    }
+}
+
 /// A single persisted email address.
-public struct StoredEmail: Codable {
+public struct StoredEmail: Codable, Sendable {
     public let email: String
     public let label: String?
 }
 
 /// A persistable representation of an email address or group.
-public struct StoredAddress: Codable {
+public struct StoredAddress: Codable, Sendable {
     public let email: String?
     public let label: String?
     public let addresses: [StoredEmail]?
@@ -585,6 +654,38 @@ private struct LocalStoreMigrator {
                     on: "emailRecord",
                     columns: ["accountId", "mailbox", "received"]
                 )
+            })
+
+        migrator.registerMigration(
+            "Create drafts tables",
+            migrate: { db in
+                try db.create(table: "draftRecord") { t in
+                    t.column("id").notNull().primaryKey()
+                    t.column("accountId").notNull()
+                    t.column("createdAt").notNull()
+                    t.column("updatedAt").notNull()
+                    t.column("revision").notNull()
+                    t.column("syncState").notNull()
+                    t.column("serverMailbox")
+                    t.column("serverUID")
+                    t.column("uidValidity")
+                    t.column("jmapDraftID")
+                    t.column("content").notNull()
+                }
+                try db.create(index: "draftRecord_by_account_updated", on: "draftRecord", columns: ["accountId", "updatedAt"])
+                try db.create(index: "draftRecord_by_syncState", on: "draftRecord", columns: ["syncState"])
+
+                try db.create(table: "draftAttachmentRecord") { t in
+                    t.column("accountId").notNull()
+                    t.column("draftId").notNull()
+                    t.column("ordinal").notNull()
+                    t.column("contentType").notNull()
+                    t.column("contentDisposition").notNull()
+                    t.column("contentID")
+                    t.column("data").notNull()
+                    t.primaryKey(["accountId", "draftId", "ordinal"])
+                    t.foreignKey(["draftId"], references: "draftRecord", columns: ["id"], onDelete: .cascade)
+                }
             })
     }
 

@@ -24,6 +24,8 @@ public struct EmailDraft: Equatable, Sendable {
     public var attachments: [EmailAttachment]
     public var inReplyTo: [String]
     public var references: [String]
+    /// A stable identity for the draft, used for local persistence and idempotent server sync.
+    public var draftID: UUID?
 
     public init(
         accountID: UUID? = nil,
@@ -37,8 +39,9 @@ public struct EmailDraft: Equatable, Sendable {
         plainTextBody: String? = nil,
         attachments: [EmailAttachment] = [],
         inReplyTo: [String] = [],
-        references: [String] = []
-    ) {
+        references: [String] = [],
+        draftID: UUID? = nil
+    ) { 
         self.accountID = accountID
         self.from = from
         self.to = to
@@ -51,6 +54,7 @@ public struct EmailDraft: Equatable, Sendable {
         self.attachments = attachments
         self.inReplyTo = inReplyTo
         self.references = references
+        self.draftID = draftID
     }
 
     /// Creates a draft pre-populated from an existing message, for replying or forwarding.
@@ -80,6 +84,12 @@ public struct EmailDraft: Equatable, Sendable {
     /// The addresses that should receive the message.
     public var recipients: [EmailAddress] {
         (to + cc + bcc).filter(\.isEmailAddress)
+    }
+
+    /// Whether the draft contains anything worth saving.
+    public var hasContent: Bool {
+        !recipients.isEmpty || !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
     }
 
     /// Builds a MIME body with a plain-text/HTML alternative and any attachments.
@@ -120,6 +130,36 @@ public struct EmailDraft: Equatable, Sendable {
         }
         let mixed: Part = try Part(parts: [bodyPart] + attachmentParts, contentType: .multipart(.mixed))
         return try Body(part: mixed)
+    }
+
+    /// Builds a complete RFC 822 message for appending to a Drafts mailbox.
+    public func mimeMessageData(sender: EmailAddress) throws -> Data {
+        var data: Data = Data()
+        func appendHeader(_ name: String, _ value: String) {
+            let clean = value
+                .replacingOccurrences(of: "\r", with: "")
+                .replacingOccurrences(of: "\n", with: "")
+            let encoded = (try? clean.headerEncoded()) ?? clean
+            data.append(Data("\(name): \(encoded)\r\n".utf8))
+        }
+        func address(_ value: EmailAddress) -> String {
+            guard let label = value.label, !label.isEmpty else { return value.value }
+            let encoded = (try? label.headerEncoded()) ?? label
+            return "\(encoded) <\(value.value)>"
+        }
+        appendHeader("From", address(sender))
+        appendHeader("To", to.map(address).joined(separator: ", "))
+        if !cc.isEmpty { appendHeader("Cc", cc.map(address).joined(separator: ", ")) }
+        if !bcc.isEmpty { appendHeader("Bcc", bcc.map(address).joined(separator: ", ")) }
+        if !replyTo.isEmpty { appendHeader("Reply-To", replyTo.map(address).joined(separator: ", ")) }
+        appendHeader("Date", Date().rfc822Format())
+        let messageID: String = "<\(Int(Date().timeIntervalSince1970)).\(draftID?.uuidString(1) ?? UUID().uuidString(1))@\(sender.host ?? "localhost")>"
+        appendHeader("Message-ID", messageID)
+        if let first = inReplyTo.first { appendHeader("In-Reply-To", first) }
+        appendHeader("Subject", subject)
+        data.append(Data("MIME-Version: 1.0\r\n".utf8))
+        data.append(try mimeBody().rawValue)
+        return data
     }
 
     /// Encodes UTF-8 text as line-wrapped base64 ASCII data for a MIME part.
@@ -170,8 +210,29 @@ extension Account {
             copied: copied,
             blindCopied: blindCopied,
             subject: draft.subject,
-            body: body
+            body: body,
+            id: draft.draftID ?? UUID()
         )
         try await SMTPClient(server).send(email)
+    }
+
+    /// Appends a draft to a server Drafts mailbox, returning the server's locator when it reports one.
+    public func appendDraft(_ draft: EmailDraft, to mailbox: Mailbox) async throws -> (uidValidity: UIDValidity?, uid: UID?) {
+        switch emailProtocol {
+        case .imap:
+            guard let sender: EmailAddress = draft.from.isEmailAddress ? draft.from : emailAddress else {
+                throw AccountError.emailAddressNotFound
+            }
+            let client: IMAPClient = try await imapClient
+            let data: Data = try draft.mimeMessageData(sender: sender)
+            let result: AppendResult = try await client.append(
+                messageData: data,
+                to: IMAP.Mailbox.Name(mailbox.name),
+                flags: [.draft]
+            )
+            return (result.uidValidity, result.uid)
+        case .jmap:
+            throw AccountError.emailAddressNotSupported
+        }
     }
 }

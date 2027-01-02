@@ -17,6 +17,12 @@ struct EmailListView: View {
     @State private var hasLoaded: Bool = false
     @State private var isLoading: Bool = false
     @State private var sortStrategy: SortStrategy = .date
+    @State private var localDrafts: [StoredDraft] = []
+
+    private var isDraftsMailbox: Bool {
+        let mailbox = session.selectedMailbox
+        return mailbox?.role == .drafts || mailbox?.name.localizedCaseInsensitiveContains("draft") == true
+    }
 
     // MARK: UI State
     @State private var showDrawer = false
@@ -92,6 +98,11 @@ struct EmailListView: View {
             emails = loaded
             page = targetPage
             hasMore = session.hasMoreEmails
+            if isDraftsMailbox, let accountID = session.selectedAccount?.id {
+                localDrafts = (try? session.draftManager.listDrafts(accountID: accountID)) ?? []
+            } else {
+                localDrafts = []
+            }
             hasLoaded = true
         } catch {
             failure = Failure(error, title: reset ? "Couldn't load messages" : "Couldn't load more messages")
@@ -134,25 +145,39 @@ struct EmailListView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     VStack {
-                        List(sortedEmails, id: \.id, selection: $selection) { email in
-                            NavigationLink {
-                                ReadEmailView(email)
-                            } label: {
-                                EmailCellView(email: email)
-                            }
-                            .contentShape(Rectangle())
-                            #if os(iOS)
-                            .simultaneousGesture(
-                                LongPressGesture().onEnded { _ in
-                                    withAnimation {
-                                        editMode = .active
+                        List(selection: $selection) {
+                            if isDraftsMailbox {
+                                ForEach(localDrafts) { stored in
+                                    NavigationLink {
+                                        ComposeView(draftID: stored.draftID)
+                                    } label: {
+                                        LocalDraftRow(draft: stored.draft, syncState: stored.record.syncState)
                                     }
+                                    .listRowSeparator(.hidden)
+                                    .navigationLinkIndicatorVisibility(.hidden)
+                                    .accessibilityHidden(showDrawer)
                                 }
-                            )
-                            #endif
-                            .listRowSeparator(.hidden)
-                            .navigationLinkIndicatorVisibility(.hidden)
-                            .accessibilityHidden(showDrawer)
+                            }
+                            ForEach(sortedEmails, id: \.id) { email in
+                                NavigationLink {
+                                    ReadEmailView(email)
+                                } label: {
+                                    EmailCellView(email: email)
+                                }
+                                .contentShape(Rectangle())
+                                #if os(iOS)
+                                .simultaneousGesture(
+                                    LongPressGesture().onEnded { _ in
+                                        withAnimation {
+                                            editMode = .active
+                                        }
+                                    }
+                                )
+                                #endif
+                                .listRowSeparator(.hidden)
+                                .navigationLinkIndicatorVisibility(.hidden)
+                                .accessibilityHidden(showDrawer)
+                            }
                         }
                         .refreshable {
                             await performLoad(reset: true)
@@ -301,6 +326,33 @@ public enum SortStrategy {
     case date
     case status
     case hasAttachments
+}
+
+private struct LocalDraftRow: View {
+    let draft: EmailDraft
+    let syncState: DraftSyncState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("Draft")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if syncState == .localOnly || syncState == .dirty {
+                    Text("Not synced")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Text(draft.subject.isEmpty ? "(No subject)" : draft.subject)
+                .lineLimit(1)
+            Text(draft.to.map(\.description).joined(separator: ", "))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
 }
 
 #Preview("Email List") {

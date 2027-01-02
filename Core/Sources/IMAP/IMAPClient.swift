@@ -328,6 +328,52 @@ public class IMAPClient {
         return message
     }
 
+    /// Append a raw MIME message to a mailbox, with the given flags.
+    ///
+    /// - Parameters:
+    ///   - messageData: The complete RFC 822 message bytes.
+    ///   - mailbox: The destination mailbox.
+    ///   - flags: Flags to set on the appended message, such as `\Draft`.
+    /// - Returns: The `UIDVALIDITY` and `UID` the server reported through `APPENDUID`, when available.
+    public func append(messageData: Data, to mailbox: Mailbox.Name, flags: [Flag] = []) async throws -> AppendResult {
+        let turn: EventLoopPromise<Void> = group.next().makePromise(of: Void.self)
+        let previous: EventLoopFuture<Void>? = previousCommand.withLock { previous in
+            defer { previous = turn.futureResult }
+            return previous
+        }
+        defer { turn.succeed() }
+        try? await previous?.get()
+        guard let channel, channel.isActive else {
+            throw IMAPError.notConnected
+        }
+        let promise: EventLoopPromise<AppendResult> = channel.eventLoop.makePromise(of: AppendResult.self)
+        let tag: String = UUID().uuidString(1)
+        let handler = AppendHandler(tag: tag, promise: promise, messageData: messageData)
+        let seconds: Int64 = .timeout
+        let task: Scheduled<Void> = group.next().scheduleTask(in: .seconds(seconds)) {
+            promise.fail(IMAPError.timedOut(seconds: seconds))
+        }
+        defer {
+            channel.pipeline.removeHandler(handler, promise: nil)
+            task.cancel()
+        }
+        do {
+            try await channel.pipeline.addHandler(handler).get()
+            let start: IMAPClientHandler.Message = .part(.append(.start(tag: Command.Tag(stringLiteral: tag), appendingTo: mailbox)))
+            try await channel.writeAndFlush(start).get()
+            let message = AppendMessage(
+                options: AppendOptions(flagList: flags),
+                data: AppendData(byteCount: messageData.count)
+            )
+            let begin: IMAPClientHandler.Message = .part(.append(.beginMessage(message: message)))
+            try await channel.writeAndFlush(begin).get()
+            return try await promise.futureResult.get()
+        } catch {
+            promise.fail(error)
+            throw IMAPError(error)
+        }
+    }
+
     /// Add or remove flags on messages identified by ``UID`` in the currently selected mailbox.
     ///
     /// - Parameters:

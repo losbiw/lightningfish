@@ -332,6 +332,7 @@ public final class SessionManager {
             }
         case .allAccounts:
             for manager in unifiedMailboxManager.mailboxManagers {
+                if manager.mailboxes.isEmpty { try? await manager.refreshMailboxes() }
                 for mailbox in manager.mailboxes.prefix(5) {
                     targets.append((manager.account, mailbox))
                     if targets.count >= 10 { break }
@@ -366,6 +367,7 @@ public final class SessionManager {
 
     /// Loads a message's full body from a specific account and mailbox.
     public func emailWithBody(for uid: UID, accountID: UUID, mailboxName: String) async throws -> Email? {
+        updateMailboxManagers()
         guard let manager = unifiedMailboxManager.mailboxManagers.first(where: { $0.account.id == accountID }) else {
             throw AccountError.session(.noMailboxExists)
         }

@@ -8,9 +8,11 @@ import NIOIMAP
 /// `UID SEARCH` returning the matching UIDs.
 struct SearchCommand: IMAPCommand {
     let key: SearchKey
+    let charset: CharacterSetName?
 
-    init(_ key: SearchKey) {
+    init(_ key: SearchKey, charset: CharacterSetName? = nil) {
         self.key = key
+        self.charset = charset
     }
 
     typealias Result = [UID]
@@ -19,7 +21,7 @@ struct SearchCommand: IMAPCommand {
     var name: String { "search" }
 
     func tagged(_ tag: String) -> NIOIMAPCore.TaggedCommand {
-        TaggedCommand(tag: Command.Tag(stringLiteral: tag), command: .uidSearch(key: key, charset: nil))
+        TaggedCommand(tag: Command.Tag(stringLiteral: tag), command: .uidSearch(key: key, charset: charset))
     }
 }
 

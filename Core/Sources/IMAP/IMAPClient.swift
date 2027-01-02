@@ -245,7 +245,15 @@ public class IMAPClient {
     /// Search the currently selected mailbox for text, returning matching UIDs.
     public func search(text: String) async throws -> [UID] {
         logger?.info("Searching current mailbox…")
-        return try await execute(command: SearchCommand(.text(Array(text.utf8))))
+        let charset: CharacterSetName? = text.unicodeScalars.allSatisfy(\.isASCII) ? nil : "UTF-8"
+        return try await execute(command: SearchCommand(.text(Array(text.utf8)), charset: charset))
+    }
+
+    /// Search the currently selected mailbox for a header value, returning matching UIDs.
+    public func search(header field: String, value: String) async throws -> [UID] {
+        logger?.info("Searching current mailbox for \(field)…")
+        let charset: CharacterSetName? = value.unicodeScalars.allSatisfy(\.isASCII) ? nil : "UTF-8"
+        return try await execute(command: SearchCommand(.header(field, Array(value.utf8)), charset: charset))
     }
 
     /// Fetch the current status for a mailbox.

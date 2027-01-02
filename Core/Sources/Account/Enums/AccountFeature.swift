@@ -57,7 +57,7 @@ extension Mailbox {
     public var isSystemFolder: Bool {
         role != nil || name.caseInsensitiveCompare("INBOX") == .orderedSame
     }
-    public var canCreateSubfolder: Bool { rights.mayCreateChild }
+    public var canCreateSubfolder: Bool { !isSystemFolder && rights.mayCreateChild }
     public var canRename: Bool { !isSystemFolder && rights.mayRename }
     public var canDelete: Bool { !isSystemFolder && rights.mayDelete }
     public var canChangeSubscription: Bool { name.caseInsensitiveCompare("INBOX") != .orderedSame }

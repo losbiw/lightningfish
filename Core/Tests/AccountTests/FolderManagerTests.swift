@@ -124,6 +124,23 @@ struct FolderManagerTests {
         #expect(actual == expected)
     }
 
+    @Test func folderLookup_findsNestedFolder() async {
+        let manager: FolderManager = FolderManager(account: Account("alice@example.com"))
+        await manager.refreshFolders(mailboxes: [
+            Mailbox("Work", id: "work"),
+            Mailbox("Work/Q1", id: "q1")
+        ])
+
+        #expect(manager.folderForID("q1")?.name == "Q1")
+        #expect(manager.folderForPath("Work/Q1")?.id == "q1")
+    }
+
+    @Test func systemFoldersCannotCreateSubfolders() {
+        #expect(!Mailbox("INBOX", role: .inbox).canCreateSubfolder)
+        #expect(!Mailbox("Sent", role: .sent).canCreateSubfolder)
+        #expect(Mailbox("Work").canCreateSubfolder)
+    }
+
     // MARK: Separator
 
     //Expect: Nest on the separator the server reported.

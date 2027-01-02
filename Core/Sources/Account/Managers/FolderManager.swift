@@ -34,7 +34,7 @@ public final class FolderManager {
     /// - Parameter id: The unique id of the Folder to be found.
     /// - Returns: A `Folder` with a matching id, if one exists.
     public func folderForID(_ id: String) -> Folder? {
-        folders.filter { $0.id == id }.first
+        find(in: folders) { $0.id == id }
     }
 
     /// Finds a folder by its name.
@@ -42,7 +42,7 @@ public final class FolderManager {
     /// - Parameter name: The name of the Folder to be found.
     /// - Returns: The first `Folder` with a matching name, if one exists.
     public func folderForName(_ name: String) -> Folder? {
-        folders.filter { $0.name == name }.first
+        find(in: folders) { $0.name == name }
     }
 
     /// Finds a folder by its path.
@@ -50,7 +50,15 @@ public final class FolderManager {
     /// - Parameter path: The path of the Folder to be found.
     /// - Returns: The first `Folder` with a matching path, if one exists.
     public func folderForPath(_ path: String) -> Folder? {
-        folders.filter { $0.path == path }.first
+        find(in: folders) { $0.path == path }
+    }
+
+    private func find(in folders: [Folder], matching predicate: (Folder) -> Bool) -> Folder? {
+        for folder in folders {
+            if predicate(folder) { return folder }
+            if let match = find(in: folder.subfolders, matching: predicate) { return match }
+        }
+        return nil
     }
 
     /// Replace the account's folders with a tree built from its mailboxes.

@@ -93,13 +93,17 @@ struct FolderManagementView: View {
     @Environment(SessionManager.self) private var session: SessionManager
     @State private var prompt: FolderPrompt?
     @State private var deleteTarget: Mailbox?
+    @State private var deleteAccountID: UUID?
     @State private var failure: Failure?
 
     private func actions(accountID: UUID, manager: MailboxManager) -> FolderRowActions {
         FolderRowActions(
             createChild: { prompt = .create(parent: $0, accountID: accountID) },
             rename: { prompt = .rename($0, accountID: accountID) },
-            delete: { deleteTarget = $0 },
+            delete: { mailbox in
+                deleteTarget = mailbox
+                deleteAccountID = accountID
+            },
             toggleSubscription: { mailbox in
                 Task {
                     do {
@@ -162,14 +166,19 @@ struct FolderManagementView: View {
             "Delete folder?",
             isPresented: Binding(
                 get: { deleteTarget != nil },
-                set: { if !$0 { deleteTarget = nil } }
+                set: {
+                    if !$0 {
+                        deleteTarget = nil
+                        deleteAccountID = nil
+                    }
+                }
             ),
             presenting: deleteTarget
         ) { mailbox in
             Button("Delete", role: .destructive) {
+                let accountID: UUID? = deleteAccountID
                 Task {
                     do {
-                        let accountID = session.mailboxManagers.first(where: { $0.folderManager.folderForID(mailbox.id) != nil })?.account.id
                         try await session.deleteMailbox(mailbox, accountID: accountID)
                     } catch {
                         failure = Failure(error, title: "Couldn't delete the folder")

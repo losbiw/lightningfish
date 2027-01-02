@@ -126,6 +126,21 @@ public struct Mailbox: CustomStringConvertible, Decodable, Equatable, Hashable, 
 
     /// Required for `Identifiable` conformance.
     public let id: String
+
+    /// Coding keys match the JMAP wire names, including `parentId` (not `parentID`).
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case parentID = "parentId"
+        case role
+        case sortOrder
+        case totalEmails
+        case totalThreads
+        case unreadEmails
+        case unreadThreads
+        case isSubscribed
+        case myRights
+    }
 }
 
 /// Extends `Mailbox` with additional constructor methods.

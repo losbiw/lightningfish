@@ -17,6 +17,13 @@ struct MailboxTests {
         #expect(mailboxes[5].name == "Trash")
         #expect(mailboxes[5].role == .trash)
     }
+
+    @Test func decoderInitDecodesParentID() throws {
+        let json: Data = Data(#"{"id":"child","name":"Q1","parentId":"parent","role":null,"sortOrder":0,"totalEmails":0,"totalThreads":0,"unreadEmails":0,"unreadThreads":0,"isSubscribed":true,"myRights":{"mayReadItems":true,"mayAddItems":true,"mayRemoveItems":true,"maySetSeen":true,"maySetKeywords":true,"mayCreateChild":true,"mayRename":true,"mayDelete":true,"maySubmit":true}}"#.utf8)
+        let mailbox: Mailbox = try JSONDecoder().decode(Mailbox.self, from: json)
+        #expect(mailbox.parentID == "parent")
+        #expect(mailbox.name == "Q1")
+    }
 }
 
 extension MailboxTests {

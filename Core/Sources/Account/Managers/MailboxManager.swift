@@ -338,9 +338,6 @@ public final class MailboxManager {
             guard parent.canCreateSubfolder else {
                 throw AccountError.validation("This folder doesn't allow subfolders.")
             }
-            guard !parent.isSystemFolder || parent.role == nil else {
-                throw AccountError.validation("This folder can't have subfolders.")
-            }
         }
 
         if account.emailProtocol == .imap {

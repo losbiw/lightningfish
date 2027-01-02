@@ -608,8 +608,12 @@ extension Account {
                     for: uids
                 )
             } else {
+                let flags: [Flag] = labels.compactMap { Flag($0.rawToken) }
+                guard flags.count == labels.count else {
+                    throw AccountError.validation("This server doesn't accept that label name. Use letters, numbers, and simple punctuation without spaces.")
+                }
                 try await client.store(
-                    flags: labels.compactMap { Flag($0.rawToken) },
+                    flags: flags,
                     operation: add ? .add : .remove,
                     for: uids
                 )

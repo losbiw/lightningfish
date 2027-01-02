@@ -150,6 +150,12 @@ extension Email {
     ///   - mailboxName: The full name of the mailbox the message was fetched from, if known.
     ///   - uidValidity: The mailbox's UIDVALIDITY when the message was fetched, if known.
     init(_ message: IMAP.Message, mailboxName: String? = nil, uidValidity: UIDValidity? = nil) {
+        let keywordLabels: Set<GmailLabel> = Set(message.flags.compactMap { flag in
+            let token: String = flag.description
+            guard token.caseInsensitiveCompare("\\Recent") != .orderedSame else { return nil }
+            guard case .keyword(let keyword) = UnifiedFlag(imap: flag) else { return nil }
+            return GmailLabel(Array(keyword.utf8))
+        })
         self.init(
             from: message.envelope.from,
             sender: message.envelope.sender,
@@ -165,7 +171,7 @@ extension Email {
             subject: message.envelope.subject,
             body: try? EmailBody(body: message.body),
             flags: Set(imap: message.flags),
-            labels: message.gmailLabels,
+            labels: message.gmailLabels.union(keywordLabels),
             uid: message.uid,
             mailboxName: mailboxName,
             uidValidity: uidValidity,

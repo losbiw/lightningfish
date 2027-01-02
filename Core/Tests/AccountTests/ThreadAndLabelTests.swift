@@ -26,6 +26,36 @@ struct ThreadAndLabelTests {
         #expect(try store.loadLabels(accountId: accountID).contains { $0.rawToken == label.description })
     }
 
+    @Test func imapKeywordFlagsBecomeLabels() throws {
+        let keyword: Flag = try #require(Flag("Work"))
+        let message = IMAP.Message(flags: [keyword], uid: UID(rawValue: 7))
+        let email = Email(message, mailboxName: "INBOX")
+        #expect(email.labels.map { MessageLabel(gmailLabel: $0) }.contains { $0.name == "Work" })
+    }
+
+    @Test func resolverGroupsRepliesWhoseParentIsNotLoadedBySubject() {
+        let accountID: UUID = UUID()
+        let first = Email(
+            sent: Date(timeIntervalSince1970: 100),
+            messageID: ["<m2@example.com>"],
+            inReplyTo: ["<missing-parent@example.com>"],
+            subject: "Re: Topic",
+            id: "m2"
+        )
+        let second = Email(
+            sent: Date(timeIntervalSince1970: 200),
+            messageID: ["<m3@example.com>"],
+            inReplyTo: ["<missing-parent@example.com>"],
+            subject: "Re: Topic",
+            id: "m3"
+        )
+
+        let threads = ThreadResolver.threads(for: [first, second], accountID: accountID)
+
+        #expect(threads.count == 1)
+        #expect(threads.first?.messages.map(\.id) == ["m2", "m3"])
+    }
+
     @Test func resolverGroupsByProviderThreadAndReplyHeaders() {
         let accountID: UUID = UUID()
         let first = Email(

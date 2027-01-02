@@ -97,7 +97,9 @@ public enum ThreadResolver {
 
         var subjectGroups: [String: Int] = [:]
         for (index, email) in emails.enumerated() {
-            if !email.threadID.isEmpty || !email.inReplyTo.isEmpty { continue }
+            if !email.threadID.isEmpty { continue }
+            // Messages already linked to another loaded message by In-Reply-To stay with their reply chain.
+            if email.inReplyTo.contains(where: { messageIDIndex[normalizedID($0)] != nil }) { continue }
             let key = normalizedSubject(email.subject ?? "")
             guard !key.isEmpty else { continue }
             if let previous = subjectGroups[key] {

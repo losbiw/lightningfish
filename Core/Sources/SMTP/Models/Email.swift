@@ -17,6 +17,12 @@ public struct Email: Identifiable, Sendable {
     /// The Bcc addresses. They receive the email and, as Bcc should be, aren't listed in its headers.
     public let blindCopied: [EmailAddress]
     public let subject: String
+    /// Optional `Reply-To` addresses.
+    public let replyTo: [EmailAddress]
+    /// Optional `In-Reply-To` message ids.
+    public let inReplyTo: [String]
+    /// Optional `References` message ids.
+    public let references: [String]
     /// When the email was written. It's sent as the `Date` header and is part of the ``messageID``.
     public let date: Date
     /// The MIME body, written after the headers.
@@ -51,6 +57,9 @@ public struct Email: Identifiable, Sendable {
         copied: [EmailAddress] = [],
         blindCopied: [EmailAddress] = [],
         subject: String = "",
+        replyTo: [EmailAddress] = [],
+        inReplyTo: [String] = [],
+        references: [String] = [],
         date: Date = Date(),
         body: Body = .empty,
         id: UUID = UUID()
@@ -60,6 +69,9 @@ public struct Email: Identifiable, Sendable {
         self.copied = copied
         self.blindCopied = blindCopied
         self.subject = subject
+        self.replyTo = replyTo
+        self.inReplyTo = inReplyTo
+        self.references = references
         self.date = date
         self.body = body
         self.id = id

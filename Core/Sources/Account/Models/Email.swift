@@ -238,14 +238,31 @@ extension Email {
     /// - Returns: A new `Email` instance configured as a reply.
     public func asReply(all: Bool) -> Email {
         var newEmail = self
-        newEmail.to = from
-
+        let targets: [EmailAddressProtocol] = replyTo.isEmpty ? from : replyTo
+        var seen: Set<String> = Set(targets.flatMap(\.addresses).map { $0.value.lowercased() })
+        var recipients: [EmailAddressProtocol] = targets
+        if all {
+            for address in to.flatMap(\.addresses) {
+                let key = address.value.lowercased()
+                if seen.insert(key).inserted {
+                    recipients.append(address)
+                }
+            }
+        }
+        newEmail.to = recipients
+        newEmail.subject = Self.replySubject(subject)
         if !all {
             newEmail.cc = []
             newEmail.bcc = []
         }
-
         return newEmail
+    }
+
+    private static func replySubject(_ subject: String?) -> String? {
+        guard let subject else { return nil }
+        let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return trimmed }
+        return trimmed.lowercased().hasPrefix("re:") ? trimmed : "Re: \(trimmed)"
     }
 }
 

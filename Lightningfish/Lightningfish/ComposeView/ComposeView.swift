@@ -23,10 +23,14 @@ struct ComposeView: View {
     @State private var isReady: Bool = false
     @State private var failure: Failure?
 
-    init(email: Email? = nil, draftID: UUID? = nil) {
+    init(email: Email? = nil, draftID: UUID? = nil, initialDraft: EmailDraft? = nil) {
         self.email = email
         self.draftID = draftID
-        _draft = State(initialValue: email.map { EmailDraft($0) } ?? EmailDraft())
+        if let initialDraft {
+            _draft = State(initialValue: initialDraft)
+        } else {
+            _draft = State(initialValue: email.map { EmailDraft($0) } ?? EmailDraft())
+        }
     }
 
     /// Picks the selected account and its address when the view opens.
@@ -120,7 +124,7 @@ struct ComposeView: View {
             }
             .onAppear {
                 prepareDraft()
-                if email != nil {
+                if email != nil || draft.hasContent {
                     saveLocalDraft(sync: true)
                 }
             }

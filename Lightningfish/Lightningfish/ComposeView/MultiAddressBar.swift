@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
 
+import Account
 import SwiftUI
 
 /// A multi-entry address bar for collecting email addresses. allows users to type addresses and press Return to convert them into pills.
@@ -10,6 +11,7 @@ struct MultiAddressBar: View {
     @Binding private var entries: [String]
     /// The current text input before being committed as a pill.
     @State private var entryString: String = ""
+    @State private var validationMessage: String?
     /// Tracks focus for the text field to support editing and pill reinsertion.
     @FocusState private var isEntryFocused: Bool
 
@@ -51,11 +53,18 @@ struct MultiAddressBar: View {
                     .autocorrectionDisabled()
                     .focusable()
                     .onSubmit {
-                        withAnimation {
-                            entries.append(entryString)
-                            entryString = ""
+                        commitEntry()
+                    }
+                    .onChange(of: isEntryFocused) {
+                        if !isEntryFocused {
+                            commitEntry()
                         }
                     }
+            }
+            if let validationMessage {
+                Text(validationMessage)
+                    .font(.caption)
+                    .foregroundStyle(.red)
             }
 
             HStackWrap {
@@ -69,6 +78,24 @@ struct MultiAddressBar: View {
                     }
                 }
             }
+        }
+    }
+
+    /// Moves the typed text into a pill, rejecting malformed addresses with feedback.
+    private func commitEntry() {
+        let trimmed: String = entryString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let address = EmailAddress(trimmed)
+        guard address.isEmailAddress else {
+            validationMessage = "Enter a valid email address."
+            return
+        }
+        withAnimation {
+            if !entries.contains(trimmed) {
+                entries.append(trimmed)
+            }
+            entryString = ""
+            validationMessage = nil
         }
     }
 }

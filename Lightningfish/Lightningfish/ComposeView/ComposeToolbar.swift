@@ -191,8 +191,7 @@ struct ComposeToolbar: View {
         .scrollIndicators(.hidden)
     }
 
-    /// The right-aligned portion of the toolbar.
-    /// Shows undo/redo while editing, and attachment/scheduling/more actions otherwise.
+    /// The right-aligned portion of the toolbar, showing undo/redo while editing.
     var rightSideToolbar: some View {
         HStack {
             if keyboardShown {
@@ -202,19 +201,6 @@ struct ComposeToolbar: View {
 
                 EditorToolbarButton(systemImage: "arrow.uturn.forward", isActive: false) {
                     textAttributes.redo()
-                }
-            } else {
-                EditorToolbarButton(systemImage: "paperclip", isActive: false) {
-                    print("attachments")
-                }
-
-                // TODO: WAITING ON FINAL ICON
-                EditorToolbarButton(systemImage: "paperplane.circle", isActive: false) {
-                    print("send later")
-                }
-
-                EditorToolbarButton(systemImage: "ellipsis", isActive: false) {
-                    print("more")
                 }
             }
         }

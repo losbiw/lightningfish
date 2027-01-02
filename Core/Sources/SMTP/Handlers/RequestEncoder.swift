@@ -80,6 +80,15 @@ struct RequestEncoder: MessageToByteEncoder {
             if !email.copied.isEmpty {
                 out.writeString("Cc: \(email.copied.map(headerAddress).joined(separator: ", "))\(crlf)")
             }
+            if !email.replyTo.isEmpty {
+                out.writeString("Reply-To: \(email.replyTo.map(headerAddress).joined(separator: ", "))\(crlf)")
+            }
+            if let first = email.inReplyTo.first {
+                out.writeString("In-Reply-To: \(sanitized(first))\(crlf)")
+            }
+            if !email.references.isEmpty {
+                out.writeString("References: \(email.references.map(sanitized).joined(separator: " "))\(crlf)")
+            }
             out.writeString("Date: \(email.date.rfc822Format())\(crlf)")
             out.writeString("Message-ID: \(email.messageID)\(crlf)")
             out.writeString("Subject: \(headerText(email.subject))\(crlf)")

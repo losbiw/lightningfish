@@ -73,6 +73,57 @@ public struct EmailDraft: Equatable, Sendable {
         )
     }
 
+    /// Creates a reply or reply-all draft, preserving threading headers and quoted content.
+    public init(replyingTo email: Email, all: Bool, accountAddress: EmailAddress? = nil) {
+        let own: String? = accountAddress?.value.lowercased()
+        func usable(_ addresses: [EmailAddress], excluding excluded: Set<String> = []) -> [EmailAddress] {
+            var seen = excluded
+            return addresses.filter { address in
+                let key = address.value.lowercased()
+                guard address.isEmailAddress, key != own, !seen.contains(key) else { return false }
+                seen.insert(key)
+                return true
+            }
+        }
+        let targets: [EmailAddress] = (email.replyTo.isEmpty ? email.from : email.replyTo).flatMap(\.addresses)
+        let to: [EmailAddress] = usable(targets)
+        let originalTo: [EmailAddress] = email.to.flatMap(\.addresses)
+        let originalCC: [EmailAddress] = email.cc.flatMap(\.addresses)
+        let base = Set(to.map { $0.value.lowercased() })
+        let cc: [EmailAddress] = all ? usable(originalCC + originalTo, excluding: base) : []
+        let references: [String] = Array(Set(email.inReplyTo + email.messageID))
+        self.init(
+            from: accountAddress ?? EmailAddress(""),
+            to: to,
+            cc: cc,
+            bcc: [],
+            replyTo: [],
+            subject: EmailDraft.prefixedSubject(email.subject ?? "", prefix: "Re: "),
+            htmlBody: EmailDraft.quotedBody(from: email),
+            attachments: [],
+            inReplyTo: email.messageID,
+            references: references
+        )
+    }
+
+    /// Creates a forward draft with a forwarded-message header and quoted body.
+    public init(forwarding email: Email, accountAddress: EmailAddress? = nil) {
+        let fromText: String = email.from.flatMap(\.addresses).map(\.description).joined(separator: ", ")
+        let dateText: String = (email.sent ?? email.received)?.formatted(date: .abbreviated, time: .shortened) ?? ""
+        let subjectText: String = email.subject ?? ""
+        let header = "<br><br>---------- Forwarded message ---------<br>From: \(EmailDraft.htmlEscaped(fromText))<br>Date: \(EmailDraft.htmlEscaped(dateText))<br>Subject: \(EmailDraft.htmlEscaped(subjectText))<br><br>"
+        self.init(
+            from: accountAddress ?? EmailAddress(""),
+            to: [],
+            cc: [],
+            bcc: [],
+            replyTo: [],
+            subject: EmailDraft.prefixedSubject(subjectText, prefix: "Fwd: "),
+            htmlBody: header + EmailDraft.quotedBodyContent(from: email),
+            attachments: email.body?.attachments ?? []
+        )
+    }
+
     /// Creates a draft pre-populated from an existing message, for replying or forwarding.
     public init(_ email: Email) {
         self.init(
@@ -191,6 +242,26 @@ public struct EmailDraft: Equatable, Sendable {
         return "<\(id)@\(host)>"
     }
 
+    private static func prefixedSubject(_ subject: String, prefix: String) -> String {
+        let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if prefix == "Re: " && (lower.hasPrefix("re:") || lower.hasPrefix("re[") || lower.hasPrefix("aw:") || lower.hasPrefix("sv:")) {
+            return trimmed
+        }
+        if prefix == "Fwd: " && (lower.hasPrefix("fwd:") || lower.hasPrefix("fw:")) {
+            return trimmed
+        }
+        return trimmed.isEmpty ? String(prefix.dropLast()) : prefix + trimmed
+    }
+
+    private static func quotedBodyContent(from email: Email) -> String {
+        email.body?.html(.none) ?? htmlEscaped(email.body?.text ?? "")
+    }
+
+    private static func quotedBody(from email: Email) -> String {
+        "<br><br><blockquote>\(quotedBodyContent(from: email))</blockquote>"
+    }
+
     /// Encodes UTF-8 text as line-wrapped base64 ASCII data for a MIME part.
     private static func base64Data(_ text: String) -> Data {
         base64Data(Data(), raw: Data(text.utf8))
@@ -239,6 +310,9 @@ extension Account {
             copied: copied,
             blindCopied: blindCopied,
             subject: draft.subject,
+            replyTo: draft.replyTo,
+            inReplyTo: draft.inReplyTo,
+            references: draft.references,
             body: body,
             id: draft.draftID ?? UUID()
         )

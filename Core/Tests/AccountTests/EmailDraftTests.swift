@@ -100,6 +100,32 @@ struct EmailDraftTests {
         #expect(try draft.mimeBody().part.parts.last?.contentID == "cid-1")
     }
 
+    @Test func replyAndForwardBuilders_setRecipientsSubjectAndQuotedBody() {
+        let original = Email(
+            from: [EmailAddress("sender@example.com")],
+            replyTo: [EmailAddress("reply@example.com")],
+            to: [EmailAddress("me@example.com"), EmailAddress("other@example.com")],
+            cc: [EmailAddress("cc@example.com")],
+            messageID: ["<parent@example.com>"],
+            subject: "Topic",
+            body: EmailBody(html: "<p>Original</p>")
+        )
+        let own = EmailAddress("me@example.com")
+        let replyAll = EmailDraft(replyingTo: original, all: true, accountAddress: own)
+        #expect(replyAll.to.map(\.value) == ["reply@example.com"])
+        #expect(replyAll.cc.map(\.value) == ["cc@example.com", "other@example.com"])
+        #expect(replyAll.subject == "Re: Topic")
+        #expect(replyAll.inReplyTo == ["<parent@example.com>"])
+        #expect(replyAll.htmlBody.contains("<p>Original</p>"))
+
+        let forward = EmailDraft(forwarding: original, accountAddress: own)
+        #expect(forward.to.isEmpty)
+        #expect(forward.cc.isEmpty)
+        #expect(forward.subject == "Fwd: Topic")
+        #expect(forward.htmlBody.contains("Forwarded message"))
+        #expect(forward.inReplyTo.isEmpty)
+    }
+
     @Test func smtpServerInit_supportsOAuthAndImplicitTLS() throws {
         let server: Server = Server(
             .smtp,

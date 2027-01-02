@@ -31,6 +31,23 @@ struct RequestEncoderTests {
         #expect(headers.contains("MIME-Version: 1.0"))
     }
 
+    @Test func encodeTransferData_writesReplyAndThreadingHeaders() throws {
+        let email = Email(
+            sender: "sender@example.com",
+            recipients: ["recipient@example.com"],
+            subject: "Re: Hello",
+            replyTo: ["reply@example.com"],
+            inReplyTo: ["<parent@example.com>"],
+            references: ["<root@example.com>", "<parent@example.com>"]
+        )
+        var buffer: ByteBuffer = ByteBuffer()
+        try RequestEncoder().encode(data: .transferData(email), out: &buffer)
+        let text: String = buffer.readString(length: buffer.readableBytes) ?? ""
+        #expect(text.contains("Reply-To: reply@example.com\r\n"))
+        #expect(text.contains("In-Reply-To: <parent@example.com>\r\n"))
+        #expect(text.contains("References: <root@example.com> <parent@example.com>\r\n"))
+    }
+
     @Test func encodeAuthMechanisms() throws {
         var buffer: ByteBuffer = ByteBuffer()
         try RequestEncoder().encode(data: .authPlain(user: "user@example.com", password: "secret"), out: &buffer)

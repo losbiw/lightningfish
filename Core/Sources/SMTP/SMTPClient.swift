@@ -34,7 +34,7 @@ import OSLog
 /// try await client.send(email)
 /// ```
 // TODO: The event loop group is never shut down, so each client keeps its thread. Shut it down when the client is done.
-public struct SMTPClient {
+public final class SMTPClient {
     /// The server mail is sent through.
     public let server: Server
 
@@ -107,6 +107,7 @@ public struct SMTPClient {
     /// Send an email to all recipients over one connection.
     private func sendSession(_ email: Email, recipients: [EmailAddress]) async throws {
         do {
+            let server = self.server
             let done: EventLoopPromise<Void> = group.next().makePromise()
             let bootstrap: NIOClientTCPBootstrap = try .bootstrap(
                 email: email,
@@ -137,8 +138,12 @@ public struct SMTPClient {
         }
     }
 
-    private let group: EventLoopGroup
+    private let group: NIOTSEventLoopGroup
     private let logger: Logger?
+
+    deinit {
+        group.shutdownGracefully { _ in }
+    }
 }
 
 /// Extends `NIOClientTCPBootstrap` with the connection set-up for one SMTP send.

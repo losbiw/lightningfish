@@ -22,6 +22,12 @@ struct ReadEmailView: View {
     }
 
     /// Mailboxes the message can be moved to, excluding the one it is already in.
+    private var accountAddress: EmailAddress? {
+        let id = accountID ?? session.selectedAccount?.id
+        return session.mailboxManagers.first(where: { $0.account.id == id })?.account.emailAddress
+            ?? session.selectedAccount?.emailAddress
+    }
+
     private var moveDestinations: [Mailbox] {
         guard let accountID = accountID ?? session.selectedAccount?.id,
             let manager = session.mailboxManagers.first(where: { $0.account.id == accountID })
@@ -139,8 +145,7 @@ struct ReadEmailView: View {
 
 
     var body: some View {
-        NavigationView {
-            VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 20) {
                 HStack {
                     Text(email.subject ?? "no_subject")
                         .font(.title3)
@@ -248,7 +253,9 @@ struct ReadEmailView: View {
                     }
                     ToolbarItem(placement: .bottom) {
                         NavigationLink {
-                            ComposeView(email: email.asReply(all: false))
+                            ComposeView(
+                                initialDraft: EmailDraft(replyingTo: email, all: false, accountAddress: accountAddress)
+                            )
                         } label: {
                             Image(systemName: "arrowshape.turn.up.left")
                                 .foregroundStyle(.foreground)
@@ -256,7 +263,9 @@ struct ReadEmailView: View {
                     }
                     ToolbarItem(placement: .bottom) {
                         NavigationLink {
-                            ComposeView(email: email.asReply(all: true))
+                            ComposeView(
+                                initialDraft: EmailDraft(replyingTo: email, all: true, accountAddress: accountAddress)
+                            )
                         } label: {
                             Image(systemName: "arrowshape.turn.up.left.2")
                                 .foregroundStyle(.foreground)
@@ -272,7 +281,7 @@ struct ReadEmailView: View {
                     }
                     ToolbarItem(placement: .bottom) {
                         NavigationLink {
-                            ComposeView(email: email)
+                            ComposeView(initialDraft: EmailDraft(forwarding: email, accountAddress: accountAddress))
                         } label: {
                             Image(systemName: "arrowshape.turn.up.right")
                                 .foregroundStyle(.foreground)
@@ -294,7 +303,6 @@ struct ReadEmailView: View {
                         }
                     }
                 }
-        }
         .task {
             await loadBody()
             await markAsRead()
@@ -465,54 +473,6 @@ struct SenderView: View {
             VStack(alignment: .trailing) {
                 Text(date, style: .date)
                     .font(.footnote)
-                    .padding(.bottom, 4)
-                Menu {
-                    Button(
-                        "reply_button",
-                        action: {
-
-                        })
-                    Button(
-                        "reply_all_button",
-                        action: {
-
-                        })
-                    Button(
-                        "forward_button",
-                        action: {
-
-                        })
-                    Button(
-                        "forward_as_button",
-                        action: {
-
-                        })
-                    Button(
-                        "flag_button",
-                        action: {
-
-                        })
-                    Button(
-                        "delete_button",
-                        action: {
-
-                        })
-                    Button(
-                        "archive_button",
-                        action: {
-
-                        })
-                    NavigationLink {
-                        ComposeView(email: fullEmail)
-                    } label: {
-                        Text("edit_as_new_button")
-                    }
-
-                } label: {
-                    Label("options_button", systemImage: "ellipsis")
-                        .labelStyle(.iconOnly)
-                        .foregroundStyle(.black)
-                }
             }
 
         }

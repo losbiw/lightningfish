@@ -19,26 +19,26 @@ struct FeatureFlagTests {
     @MainActor @Test func flagForKeyTest() {
         FeatureFlags.resetFeatureFlags(distribution: .current)
         let flags: FeatureFlags = FeatureFlags(distribution: .current)
-        #expect(flags.flagForKey(key: Flag.featureX.rawValue) == false)  // Expected default
-        flags.setFlagForKey(key: Flag.featureX.rawValue, val: true)
-        #expect(flags.flagForKey(key: Flag.featureX.rawValue) == true)
+        #expect(flags.flagForKey(key: Flag.fullDate.rawValue) == false)  // Expected default
+        flags.setFlagForKey(key: Flag.fullDate.rawValue, val: true)
+        #expect(flags.flagForKey(key: Flag.fullDate.rawValue) == true)
         FeatureFlags.resetFeatureFlags()
     }
 
     @MainActor @Test func setFlagForKeyTest() {
         FeatureFlags.resetFeatureFlags(distribution: .current)
         let flags: FeatureFlags = FeatureFlags(distribution: .current)
-        #expect(flags.flagForKey(key: Flag.featureX.rawValue) == false)  // Expected default
-        #expect(flags.flagForKey(key: Flag.featureY.rawValue) == false)  // Expected default
-        flags.setFlagForKey(key: Flag.featureX.rawValue, val: true)
-        #expect(flags.flagForKey(key: Flag.featureX.rawValue) == true)
-        #expect(flags.flagForKey(key: Flag.featureY.rawValue) == false)
-        flags.setFlagForKey(key: Flag.featureY.rawValue, val: true)
-        #expect(flags.flagForKey(key: Flag.featureX.rawValue) == true)
-        #expect(flags.flagForKey(key: Flag.featureY.rawValue) == true)
-        flags.setFlagForKey(key: Flag.featureX.rawValue, val: false)
-        #expect(flags.flagForKey(key: Flag.featureX.rawValue) == false)
-        #expect(flags.flagForKey(key: Flag.featureY.rawValue) == true)
+        #expect(flags.flagForKey(key: Flag.fullDate.rawValue) == false)  // Expected default
+        #expect(flags.flagForKey(key: "secondaryFlag") == false)  // Expected default
+        flags.setFlagForKey(key: Flag.fullDate.rawValue, val: true)
+        #expect(flags.flagForKey(key: Flag.fullDate.rawValue) == true)
+        #expect(flags.flagForKey(key: "secondaryFlag") == false)
+        flags.setFlagForKey(key: "secondaryFlag", val: true)
+        #expect(flags.flagForKey(key: Flag.fullDate.rawValue) == true)
+        #expect(flags.flagForKey(key: "secondaryFlag") == true)
+        flags.setFlagForKey(key: Flag.fullDate.rawValue, val: false)
+        #expect(flags.flagForKey(key: Flag.fullDate.rawValue) == false)
+        #expect(flags.flagForKey(key: "secondaryFlag") == true)
         FeatureFlags.resetFeatureFlags()
     }
 
@@ -62,7 +62,7 @@ struct FeatureFlagTests {
 
             // Assert
             #expect(second.flagForKey(key: Flag.fullDate.rawValue) == true)
-            #expect(second.flagForKey(key: Flag.featureX.rawValue) == false)
+            #expect(second.flagForKey(key: Flag.fullDate.rawValue) == false)
         }
     }
 
@@ -94,16 +94,16 @@ struct FeatureFlagTests {
             let appStore = FeatureFlags(distribution: .appstore)
 
             // Act
-            beta.setFlagForKey(key: Flag.featureX.rawValue, val: true)
-            appStore.setFlagForKey(key: Flag.featureY.rawValue, val: true)
+            beta.setFlagForKey(key: Flag.fullDate.rawValue, val: true)
+            appStore.setFlagForKey(key: "secondaryFlag", val: true)
 
             // Assert
             let betaAgain = FeatureFlags(distribution: .beta)
             let appStoreAgain = FeatureFlags(distribution: .appstore)
-            #expect(betaAgain.flagForKey(key: Flag.featureX.rawValue) == true)
-            #expect(betaAgain.flagForKey(key: Flag.featureY.rawValue) == false)
-            #expect(appStoreAgain.flagForKey(key: Flag.featureX.rawValue) == false)
-            #expect(appStoreAgain.flagForKey(key: Flag.featureY.rawValue) == true)
+            #expect(betaAgain.flagForKey(key: Flag.fullDate.rawValue) == true)
+            #expect(betaAgain.flagForKey(key: "secondaryFlag") == false)
+            #expect(appStoreAgain.flagForKey(key: Flag.fullDate.rawValue) == false)
+            #expect(appStoreAgain.flagForKey(key: "secondaryFlag") == true)
         }
     }
 
@@ -113,15 +113,15 @@ struct FeatureFlagTests {
     @MainActor @Test func resetFeatureFlags_clearsOnlyThatDistribution_whenOthersHaveSettings() {
         withRemoteFlagsOff(resetting: [.beta, .appstore]) {
             // Arrange
-            FeatureFlags(distribution: .beta).setFlagForKey(key: Flag.featureX.rawValue, val: true)
-            FeatureFlags(distribution: .appstore).setFlagForKey(key: Flag.featureX.rawValue, val: true)
+            FeatureFlags(distribution: .beta).setFlagForKey(key: Flag.fullDate.rawValue, val: true)
+            FeatureFlags(distribution: .appstore).setFlagForKey(key: Flag.fullDate.rawValue, val: true)
 
             // Act
             FeatureFlags.resetFeatureFlags(distribution: .beta)
 
             // Assert
-            #expect(FeatureFlags(distribution: .beta).flagForKey(key: Flag.featureX.rawValue) == false)
-            #expect(FeatureFlags(distribution: .appstore).flagForKey(key: Flag.featureX.rawValue) == true)
+            #expect(FeatureFlags(distribution: .beta).flagForKey(key: Flag.fullDate.rawValue) == false)
+            #expect(FeatureFlags(distribution: .appstore).flagForKey(key: Flag.fullDate.rawValue) == true)
         }
     }
 

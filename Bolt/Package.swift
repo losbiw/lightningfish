@@ -23,7 +23,7 @@ let package: Package = Package(
             ])
     ],
     dependencies: [
-        .package(url: "https://github.com/thunderbird/bolt-design-system", branch: "main")
+        .package(url: "https://github.com/thunderbird/bolt-design-system", revision: "41a7eba9deb9971010442ed0bc1e73f9b9484ddb")
     ],
     targets: [
         .target(

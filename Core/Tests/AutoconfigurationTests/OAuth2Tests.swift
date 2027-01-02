@@ -93,6 +93,15 @@ struct OAuth2Tests {
         #expect(actual == expected)
     }
 
+    @Test func authURL_includesState_whenStateIsProvided() throws {
+        let configuration = try Self.configuration()
+        let pkce = OAuth2.PKCE(codeVerifier: Self.testVectorVerifier)
+        let state = OAuth2.State()
+        let actual = Self.queryItem("state", in: configuration.authURL(pkce: pkce, state: state))
+        #expect(actual == state.value)
+        #expect(!state.value.isEmpty)
+    }
+
     //Expect: Return `false`.
     //Case: When the host doesn't end with any configured host.
     @Test func matches_returnsFalse_whenHostIsUnrelated() throws {

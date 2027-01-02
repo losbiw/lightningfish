@@ -69,14 +69,14 @@ let package: Package = Package(
             ])
     ],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-argument-parser", branch: "main"),
-        .package(url: "https://github.com/apple/swift-async-dns-resolver", branch: "main"),
-        .package(url: "https://github.com/apple/swift-nio", branch: "main"),
-        .package(url: "https://github.com/apple/swift-nio-extras", branch: "main"),
-        .package(url: "https://github.com/apple/swift-nio-imap", branch: "main"),
-        .package(url: "https://github.com/apple/swift-nio-ssl", branch: "main"),
-        .package(url: "https://github.com/apple/swift-nio-transport-services", branch: "main"),
-        .package(url: "https://github.com/groue/GRDB.swift.git", branch: "master")
+        .package(url: "https://github.com/apple/swift-argument-parser", revision: "56a2bc5f22e05cce8d3dfddda6112bd7aca01141"),
+        .package(url: "https://github.com/apple/swift-async-dns-resolver", revision: "1e4d818a5196ed35a09cf1e68ebda1ff40f5feb7"),
+        .package(url: "https://github.com/apple/swift-nio", revision: "f033a1d0689152221d207c59d6be15ba88f18d9d"),
+        .package(url: "https://github.com/apple/swift-nio-extras", revision: "5908cce9b3ed657fe151637577aa70c9704cd132"),
+        .package(url: "https://github.com/apple/swift-nio-imap", revision: "dddc147f6189058e6ec28fa91d58479acd0e9f8e"),
+        .package(url: "https://github.com/apple/swift-nio-ssl", revision: "da6af8776f203d02736407b4cb7c0a9a34e00c66"),
+        .package(url: "https://github.com/apple/swift-nio-transport-services", revision: "5f09f6ee9cd9f9222111c36cc09deccc0a7d2cb7"),
+        .package(url: "https://github.com/groue/GRDB.swift.git", revision: "ba709ef3c4976c5bde0eea7e997d6a7e31ac1c8d")
     ],
     targets: [
         .target(

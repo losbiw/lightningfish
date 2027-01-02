@@ -10,11 +10,6 @@ private let allowRemoteFlags = "allowRemoteFeatureFlags"
 ///
 /// The raw value is the key a flag is saved under and the name used in the remote settings files.
 public enum Flag: String {
-    /// Placeholder flag with no behavior; only the tests and the remote settings files refer to it.
-    // TODO: Replace the placeholder flags with real features, or remove them.
-    case featureX
-    /// Placeholder flag with no behavior; only the tests and the remote settings files refer to it.
-    case featureY
     /// Show the full date in the email list instead of a smart date such as "1 day ago".
     case fullDate
 }
@@ -34,7 +29,7 @@ public enum Flag: String {
     /// This list is written by hand and isn't derived from ``Flag``. A flag that is only in a remote settings file is
     /// saved and can be read, but isn't listed.
     // TODO: Derive this from ``Flag`` (make it `CaseIterable`) or the loaded settings, so a new flag can't be left out.
-    public var featureList: [String] = ["fullDate", "featureX", "featureY"]
+    public var featureList: [String] = ["fullDate"]
     //False = feature is turned off
     private var featureSettings: [String: Bool] = [:]
     /// Whether settings from the remote file are applied when the flags load. `true` until the user turns it off.
@@ -109,24 +104,8 @@ public enum Flag: String {
     /// - Returns: The flags in the file, or an empty dictionary if the request fails or the response can't be decoded.
     ///   Errors are ignored.
     private func getURLSettings(distribution: Distribution) async -> [String: Bool] {
-        var url: URL
-
-        switch distribution {
-        // TODO: replace these with our own
-        case .debug:
-            url = URL(string: "https://thunderbird.github.io/thunderbird-ios/feature_flag_config_debug.json")!
-        case .appstore:
-            url = URL(string: "https://thunderbird.github.io/thunderbird-ios/feature_flag_config_appstore.json")!
-        case .beta:
-            url = URL(string: "https://thunderbird.github.io/thunderbird-ios/feature_flag_config_beta.json")!
-        }
-        do {
-            let (data, _) = try await URLSession.shared.data(from: url)
-            let response = try JSONDecoder().decode(Response.self, from: data)
-            return response.flags
-        } catch {
-            return [:]
-        }
+        // Remote feature settings are disabled for v1; local defaults and saved choices are authoritative.
+        return [:]
     }
 
     /// Remove a distribution's saved flag settings, so its flags return to their defaults. Used by the tests.

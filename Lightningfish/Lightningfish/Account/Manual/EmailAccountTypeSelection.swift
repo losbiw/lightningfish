@@ -6,9 +6,9 @@ import Account
 import BoltUI
 import SwiftUI
 
-/// Manual setup step for choosing JMAP or IMAP before entering server details.
+/// Manual setup step for choosing the email protocol before entering server details.
 ///
-/// If neither option is selected, **Next** continues with JMAP.
+/// The app currently sets up IMAP and SMTP accounts only; JMAP is hidden until its setup is ready.
 struct EmailAccountTypeSelection: View {
     /// - Parameter path: Navigation path to push ``ManualServerSetup`` onto.
     init(_ path: Binding<NavigationPath>) {
@@ -17,43 +17,23 @@ struct EmailAccountTypeSelection: View {
 
     @Binding private var path: NavigationPath
     @Environment(LoginDetails.self) private var loginDetails: LoginDetails
-    @State private var selectedJMAP: Bool = false
-    @State private var selectedIMAP: Bool = false
+    @State private var selectedIMAP: Bool = true
 
     // MARK: View
     var body: some View {
         Form {
             Text("account_server_settings_protocol_type_label").listRowSeparator(.hidden)
-            Toggle(isOn: $selectedJMAP) {
-                VStack(alignment: .leading) {
-                    Text("jmap")
-                    Text("jmap_text")
-                }
-            }
-            .simultaneousGesture(
-                TapGesture().onEnded {
-                    selectedIMAP = false
-                }
-            )
-            .fullToggleStyle()
-            .listRowSeparator(.hidden)
             Toggle(isOn: $selectedIMAP) {
                 VStack(alignment: .leading) {
                     Text("imap")
                     Text("imap_text")
                 }
             }
-            .simultaneousGesture(
-                TapGesture().onEnded {
-                    selectedJMAP = false
-                }
-            )
             .fullToggleStyle()
             .listRowSeparator(.hidden)
             VStack(alignment: HorizontalAlignment.leading) {
                 Text("account_setup_tips").bold()
                 Text("account_setup_imap_tip")
-                Text("account_setup_jmap_tip")
             }
             .font(.caption)
             .padding()
@@ -69,8 +49,7 @@ struct EmailAccountTypeSelection: View {
         .safeAreaInset(edge: .bottom) {
             Button(
                 action: {
-                    // TODO: Disable Next until a protocol is chosen. With nothing selected this continues as JMAP.
-                    loginDetails.serverProtocol = selectedIMAP ? .imap : .jmap
+                    loginDetails.serverProtocol = .imap
                     path.append("ManualAccountSetup")
 
                 }) {

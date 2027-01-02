@@ -51,7 +51,8 @@ struct ManualServerSetup: View {
     // MARK: View
     var body: some View {
         Form {
-            if loginDetails.serverProtocol == .jmap {
+            // JMAP setup is hidden until JMAP support is complete.
+            if false {
                 Section(header: Text("account_server_edit_configuration")) {
                     TextEntryWrapper("account_server_settings_server_label", "server.example.com", $incomingHostname)
                     NumEntryWrapper("account_server_settings_port_label", "443", $incomingPort)
@@ -130,17 +131,10 @@ struct ManualServerSetup: View {
                     outgoingServer.hostname = outGoingHostname
                     outgoingServer.port = outGoingPort ?? 443
 
-                    if loginDetails.serverProtocol == .jmap {
-                        account.servers = [
-                            incomingServer,
-                            incomingServer
-                        ]
-                    } else {
-                        account.servers = [
-                            incomingServer,
-                            outgoingServer
-                        ]
-                    }
+                    account.servers = [
+                        incomingServer,
+                        outgoingServer
+                    ]
                     do {
                         try accountManager.set(account)
                     } catch {

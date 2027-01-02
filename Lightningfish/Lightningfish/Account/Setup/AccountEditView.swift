@@ -118,7 +118,7 @@ struct AccountEditView: View {
             jmapServer = account.server(.jmap) ?? Server(.jmap)
             imapServer = account.server(.imap) ?? Server(.imap)
             smtpServer = account.server(.smtp) ?? Server(.smtp)
-            emailProtocol = account.emailProtocol
+            emailProtocol = .imap
             emailAddressLabel = account.emailAddress?.label ?? ""
             emailAddressValue = account.emailAddress?.value ?? ""
             name = !account.name.isEmpty ? account.name : emailAddressValue
@@ -180,7 +180,8 @@ struct EmailProtocolPicker: View {
     // MARK: View
     var body: some View {
         Picker("account_server_settings_protocol_type_label", selection: $emailProtocol) {
-            ForEach(Account.EmailProtocol.allCases, id: \.self) {
+            // JMAP setup is hidden until JMAP support is complete; the app sets up IMAP and SMTP accounts.
+            ForEach(Account.EmailProtocol.allCases.filter { $0 == .imap }, id: \.self) {
                 Text($0.description)
             }
         }

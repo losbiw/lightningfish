@@ -6,9 +6,10 @@ import BoltUI
 import Core
 import SwiftUI
 
-/// Review the settings autoconfiguration found, choose between them, sign in, then test or save the account.
+/// Review the settings autoconfiguration found, sign in, then test or save the account.
 ///
-/// When the provider also supports JMAP, both configurations are offered and only one can be selected; the autoconfigured one is selected by default. Pull to refresh repeats both lookups.
+/// The app currently sets up IMAP and SMTP accounts only. Pull to refresh repeats the lookup. JMAP support is kept in the
+/// core library for later but isn't offered during setup.
 struct AccountAutoView: View {
     /// - Parameters:
     ///   - account: Autoconfigured account. The lookup is repeated when the view appears, and the result replaces it.
@@ -28,29 +29,16 @@ struct AccountAutoView: View {
     @Binding private var isPresented: Bool
     @Binding private var account: Account
     @Binding private var path: NavigationPath
-    @State private var jmapAccount: Account? = nil
     @State private var isRefreshing: Bool = false
-    @State private var isJMAPSelected: Bool = false
-    @State private var isAutoSelected: Bool = true
     @State private var isTesting: Bool = false
     @State private var failure: Failure?
     /// Last sign-in error.
     @State private var error: Error?
 
-    /// The JMAP configuration when it's available and selected, otherwise the autoconfigured account.
-    private var selectedAccount: Account {
-        if isJMAPSelected, let jmapAccount {
-            return jmapAccount
-        }
-        return account
-    }
-
-    /// Repeat the JMAP lookup and autoconfiguration. JMAP lookup errors are ignored; autoconfiguration errors are shown on the account manager.
-    // TODO: Surface JMAP lookup errors, or document why ignoring them is correct (#605).
+    /// Repeat the autoconfiguration. Errors are shown on the account manager.
     private func refresh() async {
         isRefreshing = true
         do {
-            jmapAccount = try? await account.jmapConfigured()
             account = try await account.autoconfigured()
         } catch {
             failure = Failure(error, title: "Couldn't look up the mail server settings")
@@ -61,7 +49,7 @@ struct AccountAutoView: View {
     /// Save the selected configuration and dismiss the sheet.
     private func save() {
         do {
-            try accountManager.set(selectedAccount)
+            try accountManager.set(account)
             isPresented = false
         } catch {
             failure = Failure(error, title: "Couldn't save the account")
@@ -79,32 +67,11 @@ struct AccountAutoView: View {
             VStack(alignment: .leading, spacing: .spacing()) {
                 Text(account.emailAddress?.description ?? "")
                     .bold()
-                if let jmapAccount {
-                    Toggle(isOn: $isJMAPSelected) {
-                        ConfigurationView(jmapAccount) {
-                            self.account = jmapAccount
-                            path.append(AccountDestination.edit)
-                        }
-                    }
-                    .fullToggleStyle()
-                    .onChange(of: isJMAPSelected) {
-                        isAutoSelected = !isJMAPSelected
-                    }
-                }
-                Toggle(isOn: $isAutoSelected) {
-                    ConfigurationView(account) {
-                        path.append(AccountDestination.edit)
-                    }
-                }
-                .fullToggleStyle()
-                .onChange(of: isAutoSelected) {
-                    isJMAPSelected = !isAutoSelected
+                ConfigurationView(account) {
+                    path.append(AccountDestination.edit)
                 }
                 AuthorizationView($account, error: $error)
                     .padding(.vertical, density: .compact)
-                    .onChange(of: account.authenticationType) {
-                        jmapAccount?.authenticationType = account.authenticationType
-                    }
                 Divider()
                 HStack {
                     Spacer()
@@ -124,7 +91,7 @@ struct AccountAutoView: View {
                 .buttonStyle(.borderedProminent)
         }
         .sheet(isPresented: $isTesting) {
-            AccountTestView(selectedAccount)
+            AccountTestView(account)
                 .presentationDragIndicator(.visible)
         }
         // TODO: Verify on a device: `.task` runs again when this screen reappears after `AccountEditView` is popped, and `refresh()` replaces the account, which would discard edits made there.

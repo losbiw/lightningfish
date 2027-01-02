@@ -33,7 +33,7 @@ struct ThreadRowView: View {
                     .lineLimit(1)
                 Spacer()
                 if thread.messages.count > 1 {
-                    Text("\\(thread.messages.count)")
+                    Text("\(thread.messages.count)")
                         .font(.caption2)
                         .padding(.horizontal, 5)
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(lineWidth: 1).foregroundStyle(.secondary))
@@ -66,6 +66,7 @@ struct ThreadRowView: View {
 /// A conversation view listing each message in the thread chronologically.
 struct ThreadView: View {
     @Environment(SessionManager.self) private var session: SessionManager
+    @Environment(\.dismiss) private var dismiss: DismissAction
     let thread: MessageThread
     @State private var messages: [Email]
     @State private var expanded: Set<String> = []
@@ -120,6 +121,7 @@ struct ThreadView: View {
         Task {
             do {
                 try await session.archive(messages.map(\.id))
+                dismiss()
             } catch {
                 failure = Failure(error, title: "Couldn't archive the conversation")
             }
@@ -130,6 +132,7 @@ struct ThreadView: View {
         Task {
             do {
                 try await session.delete(messages.map(\.id))
+                dismiss()
             } catch {
                 failure = Failure(error, title: "Couldn't delete the conversation")
             }
@@ -166,7 +169,7 @@ struct ThreadView: View {
                         }
                         .buttonStyle(.plain)
                         if expanded.contains(email.id) {
-                            if let html = email.body?.html(.none) {
+                            if let html = email.body?.html() {
                                 EmailBodyView(html: html, editable: false)
                             } else if let text = email.body?.text {
                                 Text(text).textSelection(.enabled)
@@ -196,5 +199,15 @@ struct ThreadView: View {
             }
         }
         .errorAlert($failure)
+    }
+}
+
+private extension ToolbarItemPlacement {
+    static var trailing: Self {
+        #if os(iOS)
+        .topBarTrailing
+        #else
+        .automatic
+        #endif
     }
 }

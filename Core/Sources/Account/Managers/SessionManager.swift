@@ -396,13 +396,21 @@ public final class SessionManager {
     }
 
     /// Marks a single opened message as read.
-    public func markAsRead(_ email: Email) async throws {
-        try await setSeen(true, on: email)
+    ///
+    /// - Parameters:
+    ///   - email: The message to mark read.
+    ///   - accountID: The account that owns the message. Defaults to the selected account.
+    public func markAsRead(_ email: Email, accountID: UUID? = nil) async throws {
+        try await setSeen(true, on: email, accountID: accountID)
     }
 
     /// Marks a single opened message as unread.
-    public func markAsUnread(_ email: Email) async throws {
-        try await setSeen(false, on: email)
+    ///
+    /// - Parameters:
+    ///   - email: The message to mark unread.
+    ///   - accountID: The account that owns the message. Defaults to the selected account.
+    public func markAsUnread(_ email: Email, accountID: UUID? = nil) async throws {
+        try await setSeen(false, on: email, accountID: accountID)
     }
 
     /// Lists known labels for an account, defaulting to the selected account.
@@ -420,8 +428,8 @@ public final class SessionManager {
     }
 
     /// Adds or removes labels on one message.
-    public func setLabels(_ labels: [MessageLabel], add: Bool, on email: Email) async throws {
-        let (manager, mailbox) = try currentMailbox()
+    public func setLabels(_ labels: [MessageLabel], add: Bool, on email: Email, accountID: UUID? = nil) async throws {
+        let (manager, mailbox) = try mailboxContext(for: email, accountID: accountID)
         try await manager.setLabels(labels, add: add, on: [email], in: mailbox)
     }
 
@@ -442,8 +450,8 @@ public final class SessionManager {
     }
 
     /// Adds or removes one flag on a single message.
-    public func setFlag(_ flag: UnifiedFlag, add: Bool, on email: Email) async throws {
-        let (manager, mailbox) = try currentMailbox()
+    public func setFlag(_ flag: UnifiedFlag, add: Bool, on email: Email, accountID: UUID? = nil) async throws {
+        let (manager, mailbox) = try mailboxContext(for: email, accountID: accountID)
         try await manager.setFlags([flag], add: add, on: [email], in: mailbox)
     }
 
@@ -455,8 +463,8 @@ public final class SessionManager {
     }
 
     /// Deletes one message.
-    public func delete(_ email: Email) async throws {
-        let (manager, mailbox) = try currentMailbox()
+    public func delete(_ email: Email, accountID: UUID? = nil) async throws {
+        let (manager, mailbox) = try mailboxContext(for: email, accountID: accountID)
         try await deleteMessages([email], from: mailbox, manager: manager)
     }
 
@@ -473,8 +481,8 @@ public final class SessionManager {
     }
 
     /// Archives one message.
-    public func archive(_ email: Email) async throws {
-        let (manager, mailbox) = try currentMailbox()
+    public func archive(_ email: Email, accountID: UUID? = nil) async throws {
+        let (manager, mailbox) = try mailboxContext(for: email, accountID: accountID)
         guard let archive = manager.mailboxes.first(where: { $0.role == .archive })
             ?? manager.mailboxes.first(where: { $0.name.localizedCaseInsensitiveContains("archive") })
         else {
@@ -491,8 +499,8 @@ public final class SessionManager {
     }
 
     /// Moves one message to the junk mailbox, when the account has one.
-    public func moveToJunk(_ email: Email) async throws {
-        let (manager, mailbox) = try currentMailbox()
+    public func moveToJunk(_ email: Email, accountID: UUID? = nil) async throws {
+        let (manager, mailbox) = try mailboxContext(for: email, accountID: accountID)
         try await moveToJunk([email], from: mailbox, manager: manager)
     }
 
@@ -504,13 +512,13 @@ public final class SessionManager {
     }
 
     /// Moves one message to a destination mailbox.
-    public func move(_ email: Email, to destination: Mailbox) async throws {
-        let (manager, mailbox) = try currentMailbox()
+    public func move(_ email: Email, to destination: Mailbox, accountID: UUID? = nil) async throws {
+        let (manager, mailbox) = try mailboxContext(for: email, accountID: accountID)
         try await manager.move([email], from: mailbox, to: destination)
     }
 
-    private func setSeen(_ seen: Bool, on email: Email) async throws {
-        let (manager, mailbox) = try currentMailbox()
+    private func setSeen(_ seen: Bool, on email: Email, accountID: UUID?) async throws {
+        let (manager, mailbox) = try mailboxContext(for: email, accountID: accountID)
         if email.flags.contains(.seen) == seen { return }
         try await manager.setFlags([.seen], add: seen, on: [email], in: mailbox)
     }
@@ -545,6 +553,21 @@ public final class SessionManager {
             throw AccountError.session(.noMailboxExists)
         }
         return (mailboxManager, mailbox)
+    }
+
+    /// The manager and mailbox that own an individual message, including search results from another folder or account.
+    private func mailboxContext(for email: Email, accountID: UUID? = nil) throws -> (MailboxManager, Mailbox) {
+        let manager: MailboxManager = try mailboxManager(for: accountID)
+        if let name = email.mailboxName {
+            return (manager, manager.mailbox(name) ?? Mailbox(name))
+        }
+        if manager.account.id == selectedAccount?.id, let selectedMailbox {
+            return (manager, selectedMailbox)
+        }
+        if let inbox = manager.mailbox("INBOX") {
+            return (manager, inbox)
+        }
+        throw AccountError.session(.noMailboxExists)
     }
 
     private func emails(withIDs ids: some Sequence<String>, in manager: MailboxManager, mailbox: Mailbox) throws -> [Email] {

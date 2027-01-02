@@ -23,22 +23,22 @@ struct ReadEmailView: View {
 
     /// Mailboxes the message can be moved to, excluding the one it is already in.
     private var moveDestinations: [Mailbox] {
-        guard let account = session.selectedAccount,
-            let manager = session.mailboxManagers.first(where: { $0.account.id == account.id })
+        guard let accountID = accountID ?? session.selectedAccount?.id,
+            let manager = session.mailboxManagers.first(where: { $0.account.id == accountID })
         else {
             return []
         }
-        let current = session.selectedMailbox?.name ?? email.mailboxName
+        let current = email.mailboxName ?? session.selectedMailbox?.name
         return manager.mailboxes.filter { $0.name != current }
     }
 
     private func toggleRead() async {
         do {
             if email.unread {
-                try await session.markAsRead(email)
+                try await session.markAsRead(email, accountID: accountID)
                 email.flags.insert(.seen)
             } else {
-                try await session.markAsUnread(email)
+                try await session.markAsUnread(email, accountID: accountID)
                 email.flags.remove(.seen)
             }
         } catch {
@@ -49,7 +49,7 @@ struct ReadEmailView: View {
     private func toggleFlag() async {
         let add: Bool = !email.flags.contains(.flagged)
         do {
-            try await session.setFlag(.flagged, add: add, on: email)
+            try await session.setFlag(.flagged, add: add, on: email, accountID: accountID)
             if add {
                 email.flags.insert(.flagged)
             } else {
@@ -62,7 +62,7 @@ struct ReadEmailView: View {
 
     private func deleteMessage() async {
         do {
-            try await session.delete(email)
+            try await session.delete(email, accountID: accountID)
             dismiss()
         } catch {
             failure = Failure(error, title: "Couldn't delete the message")
@@ -71,7 +71,7 @@ struct ReadEmailView: View {
 
     private func archiveMessage() async {
         do {
-            try await session.archive(email)
+            try await session.archive(email, accountID: accountID)
             dismiss()
         } catch {
             failure = Failure(error, title: "Couldn't archive the message")
@@ -80,7 +80,7 @@ struct ReadEmailView: View {
 
     private func moveToJunk() async {
         do {
-            try await session.moveToJunk(email)
+            try await session.moveToJunk(email, accountID: accountID)
             dismiss()
         } catch {
             failure = Failure(error, title: "Couldn't move the message")
@@ -89,7 +89,7 @@ struct ReadEmailView: View {
 
     private func move(to mailbox: Mailbox) async {
         do {
-            try await session.move(email, to: mailbox)
+            try await session.move(email, to: mailbox, accountID: accountID)
             dismiss()
         } catch {
             failure = Failure(error, title: "Couldn't move the message")
@@ -130,7 +130,7 @@ struct ReadEmailView: View {
     private func markAsRead() async {
         guard email.unread else { return }
         do {
-            try await session.markAsRead(email)
+            try await session.markAsRead(email, accountID: accountID)
             email.flags.insert(.seen)
         } catch {
             // Showing the message matters more than marking it read; leave it unread and let the user retry.
@@ -300,7 +300,7 @@ struct ReadEmailView: View {
             await markAsRead()
         }
         .sheet(isPresented: $showLabels) {
-            LabelPickerView(email: $email)
+            LabelPickerView(email: $email, accountID: accountID)
         }
         .errorAlert($failure)
     }
@@ -315,7 +315,7 @@ struct AttachmentBlockView: View {
 
     var body: some View {
         VStack(alignment: .leading) {
-            Text("^\(\(attachments.count)) attachment](inflect: true)")
+            Text("^[\(attachments.count) attachment](inflect: true)")
                 .font(.footnote)
             ForEach(Array(attachments.enumerated()), id: \.offset) { _, attachment in
                 SingleAttachment(attachment)

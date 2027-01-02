@@ -10,6 +10,7 @@ struct LabelPickerView: View {
     @Environment(SessionManager.self) private var session: SessionManager
     @Environment(\.dismiss) private var dismiss: DismissAction
     @Binding var email: Email
+    let accountID: UUID?
     @State private var labels: [MessageLabel] = []
     @State private var newLabelName: String = ""
     @State private var failure: Failure?
@@ -19,13 +20,13 @@ struct LabelPickerView: View {
     }
 
     private func load() {
-        labels = (try? session.labels()) ?? []
+        labels = (try? session.labels(for: accountID)) ?? []
     }
 
     private func toggle(_ label: MessageLabel, add: Bool) {
         Task {
             do {
-                try await session.setLabels([label], add: add, on: email)
+                try await session.setLabels([label], add: add, on: email, accountID: accountID)
                 if add {
                     email.labels.insert(label.gmailLabel)
                 } else {
@@ -42,7 +43,7 @@ struct LabelPickerView: View {
         guard !name.isEmpty else { return }
         let label = MessageLabel(name: name, kind: .custom, rawToken: name)
         do {
-            try session.saveLabel(label)
+            try session.saveLabel(label, accountID: accountID)
             labels.append(label)
             newLabelName = ""
         } catch {

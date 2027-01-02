@@ -13,6 +13,7 @@ struct ReadEmailView: View {
     @Environment(\.dismiss) private var dismiss: DismissAction
     @State private var failure: Failure?
     @State private var email: Email
+    @State private var showLabels = false
 
     init(_ email: Email) {
         self.email = email
@@ -132,10 +133,21 @@ struct ReadEmailView: View {
                     Text(email.subject ?? "no_subject")
                         .font(.title3)
                     Spacer()
-                    // TODO: check for attachments here
-                    //                    if email.attachments != nil {
-                    //                        Image(systemName: "paperclip").font(.caption)
-                    //                    }
+                    if !email.labels.isEmpty {
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 4) {
+                                ForEach(email.labels.map(MessageLabel.init(gmailLabel:)).sorted(by: { $0.name < $1.name })) { label in
+                                    Text(label.name)
+                                        .font(.caption2)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(.gray.opacity(0.15)))
+                                }
+                            }
+                        }
+                        .frame(maxWidth: 180)
+                        .scrollIndicators(.hidden)
+                    }
                 }
 
                 ScrollView {
@@ -193,6 +205,9 @@ struct ReadEmailView: View {
                                 action: {
                                     Task { await toggleFlag() }
                                 })
+                            Button("Labels") {
+                                showLabels = true
+                            }
                             if email.pinned {
                                 Button(
                                     "unpin_button",
@@ -271,6 +286,9 @@ struct ReadEmailView: View {
         .task {
             await loadBody()
             await markAsRead()
+        }
+        .sheet(isPresented: $showLabels) {
+            LabelPickerView(email: $email)
         }
         .errorAlert($failure)
     }

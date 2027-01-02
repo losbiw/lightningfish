@@ -18,6 +18,9 @@ struct EmailListView: View {
     @State private var isLoading: Bool = false
     @State private var sortStrategy: SortStrategy = .date
     @State private var localDrafts: [StoredDraft] = []
+    @State private var groupThreads: Bool = true
+    @State private var availableLabels: [MessageLabel] = []
+    @State private var labelFilter: MessageLabel?
 
     private var isDraftsMailbox: Bool {
         let mailbox = session.selectedMailbox
@@ -32,25 +35,37 @@ struct EmailListView: View {
     #endif
     @State var failure: Failure?
 
+    private var filteredEmails: [Email] {
+        guard let labelFilter else { return emails }
+        return emails.filter { email in
+            email.labels.contains { MessageLabel(gmailLabel: $0).id == labelFilter.id }
+        }
+    }
+
     private var sortedEmails: [Email] {
+        let source: [Email] = filteredEmails
         switch sortStrategy {
         case .date:
-            return emails.sorted {
+            return source.sorted {
                 ($0.received ?? $0.sent ?? .distantPast, $0.id) > ($1.received ?? $1.sent ?? .distantPast, $1.id)
             }
         case .status:
-            return emails.sorted {
+            return source.sorted {
                 if $0.unread != $1.unread { return $0.unread }
                 return ($0.received ?? $0.sent ?? .distantPast) > ($1.received ?? $1.sent ?? .distantPast)
             }
         case .hasAttachments:
-            return emails.sorted {
+            return source.sorted {
                 let left = !($0.body?.attachments.isEmpty ?? true)
                 let right = !($1.body?.attachments.isEmpty ?? true)
                 if left != right { return left }
                 return ($0.received ?? $0.sent ?? .distantPast) > ($1.received ?? $1.sent ?? .distantPast)
             }
         }
+    }
+
+    private var threads: [MessageThread] {
+        ThreadResolver.threads(for: sortedEmails, accountID: session.selectedAccount?.id ?? UUID())
     }
 
     func sortEmails(by strategy: SortStrategy) {
@@ -102,6 +117,9 @@ struct EmailListView: View {
                 localDrafts = (try? session.draftManager.listDrafts(accountID: accountID)) ?? []
             } else {
                 localDrafts = []
+            }
+            if let accountID = session.selectedAccount?.id {
+                availableLabels = (try? session.labels(for: accountID)) ?? []
             }
             hasLoaded = true
         } catch {
@@ -158,25 +176,39 @@ struct EmailListView: View {
                                     .accessibilityHidden(showDrawer)
                                 }
                             }
-                            ForEach(sortedEmails, id: \.id) { email in
-                                NavigationLink {
-                                    ReadEmailView(email)
-                                } label: {
-                                    EmailCellView(email: email)
-                                }
-                                .contentShape(Rectangle())
-                                #if os(iOS)
-                                .simultaneousGesture(
-                                    LongPressGesture().onEnded { _ in
-                                        withAnimation {
-                                            editMode = .active
-                                        }
+                            if groupThreads {
+                                ForEach(threads) { thread in
+                                    NavigationLink {
+                                        ThreadView(thread)
+                                    } label: {
+                                        ThreadRowView(thread: thread)
                                     }
-                                )
-                                #endif
-                                .listRowSeparator(.hidden)
-                                .navigationLinkIndicatorVisibility(.hidden)
-                                .accessibilityHidden(showDrawer)
+                                    .contentShape(Rectangle())
+                                    .listRowSeparator(.hidden)
+                                    .navigationLinkIndicatorVisibility(.hidden)
+                                    .accessibilityHidden(showDrawer)
+                                }
+                            } else {
+                                ForEach(sortedEmails, id: \.id) { email in
+                                    NavigationLink {
+                                        ReadEmailView(email)
+                                    } label: {
+                                        EmailCellView(email: email)
+                                    }
+                                    .contentShape(Rectangle())
+                                    #if os(iOS)
+                                    .simultaneousGesture(
+                                        LongPressGesture().onEnded { _ in
+                                            withAnimation {
+                                                editMode = .active
+                                            }
+                                        }
+                                    )
+                                    #endif
+                                    .listRowSeparator(.hidden)
+                                    .navigationLinkIndicatorVisibility(.hidden)
+                                    .accessibilityHidden(showDrawer)
+                                }
                             }
                         }
                         .refreshable {
@@ -264,6 +296,16 @@ struct EmailListView: View {
                         action: {
                             sortEmails(by: .hasAttachments)
                         })
+                    Divider()
+                    Button(groupThreads ? "Show messages" : "Show conversations") {
+                        groupThreads.toggle()
+                    }
+                    Menu("Filter by label") {
+                        Button("All labels") { labelFilter = nil }
+                        ForEach(availableLabels) { label in
+                            Button(label.name) { labelFilter = label }
+                        }
+                    }
                 } label: {
                     Label("sort_button", systemImage: "line.3.horizontal.decrease", )
                 }.accessibilityHidden(showDrawer)

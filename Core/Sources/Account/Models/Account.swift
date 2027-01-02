@@ -576,6 +576,33 @@ extension Account {
         }
     }
 
+    /// Adds or removes labels/keywords on messages in a mailbox.
+    public func setLabels(_ labels: [MessageLabel], add: Bool, for emails: [Email], in mailbox: Mailbox) async throws {
+        guard !labels.isEmpty else { return }
+        let uids: [UID] = emails.compactMap(\.uid)
+        guard !uids.isEmpty else { return }
+        switch emailProtocol {
+        case .imap:
+            let client: IMAPClient = try await imapClient
+            _ = try await client.select(mailbox: IMAP.Mailbox.Name(mailbox.name))
+            if client.capabilities.contains(.gmailExtensions) {
+                try await client.store(
+                    gmailLabels: labels.map(\.gmailLabel),
+                    operation: add ? .add : .remove,
+                    for: uids
+                )
+            } else {
+                try await client.store(
+                    flags: labels.compactMap { Flag($0.rawToken) },
+                    operation: add ? .add : .remove,
+                    for: uids
+                )
+            }
+        case .jmap:
+            throw AccountError.emailAddressNotSupported
+        }
+    }
+
     /// Fetch the newest emails in a mailbox, newest first; for IMAP, up to ``visibleLimit`` (see ``emails(in:)``).
     ///
     /// - Parameter mailbox: The mailbox to fetch from.

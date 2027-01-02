@@ -62,6 +62,8 @@ extension LocalStore {
             let accountId: String = id.uuidString
             try DraftAttachmentRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try DraftRecord.filter(Column("accountId") == accountId).deleteAll(db)
+            try EmailLabelRecord.filter(Column("accountId") == accountId).deleteAll(db)
+            try LabelRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try EmailAttachmentRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try EmailBodyRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try EmailRecord.filter(Column("accountId") == accountId).deleteAll(db)
@@ -73,6 +75,8 @@ extension LocalStore {
         let _ = try dbQueue.write { db in
             try DraftAttachmentRecord.deleteAll(db)
             try DraftRecord.deleteAll(db)
+            try EmailLabelRecord.deleteAll(db)
+            try LabelRecord.deleteAll(db)
             try EmailAttachmentRecord.deleteAll(db)
             try EmailBodyRecord.deleteAll(db)
             try EmailRecord.deleteAll(db)
@@ -118,7 +122,15 @@ extension LocalStore {
                 request = request.filter(Column("uid") < cursor.rawValue)
             }
 
-            return try EmailRecord.fetchAll(db, request).map { $0.toEmail() }
+            return try EmailRecord.fetchAll(db, request).map { record in
+                let labels = try loadEmailLabels(
+                    db: db,
+                    accountId: accountId,
+                    mailbox: mailbox,
+                    emailId: record.id
+                )
+                return record.toEmail(labels: labels)
+            }
         }
     }
 
@@ -127,6 +139,22 @@ extension LocalStore {
             for email in emails {
                 let emailRec = EmailRecord(email, mailbox: mailbox, accountId: accountId)
                 try emailRec.save(db)
+
+                try EmailLabelRecord
+                    .filter(
+                        Column("accountId") == accountId.uuidString && Column("mailbox") == mailbox
+                            && Column("emailId") == email.id
+                    )
+                    .deleteAll(db)
+                for label in email.labels.map(MessageLabel.init(gmailLabel:)) {
+                    try LabelRecord(accountID: accountId, label: label).save(db)
+                    try EmailLabelRecord(
+                        accountID: accountId,
+                        mailbox: mailbox,
+                        emailId: email.id,
+                        label: label
+                    ).insert(db)
+                }
 
                 if let body = email.body {
                     // Keep attachment payloads out of the body JSON so large messages don't bloat list reads.
@@ -164,6 +192,17 @@ extension LocalStore {
                 }
             }
         }
+    }
+
+    private func loadEmailLabels(db: Database, accountId: UUID, mailbox: String, emailId: String) throws -> Set<GmailLabel> {
+        let tokens: [String] = try EmailLabelRecord
+            .filter(
+                Column("accountId") == accountId.uuidString && Column("mailbox") == mailbox
+                    && Column("emailId") == emailId
+            )
+            .fetchAll(db)
+            .map(\.rawToken)
+        return Set(tokens.map { GmailLabel(Array($0.utf8)) })
     }
 
     private func loadBody(db: Database, accountId: UUID, mailbox: String, emailId: String) throws -> EmailBody? {
@@ -215,7 +254,13 @@ extension LocalStore {
                 mailbox: mailbox,
                 emailId: record.id
             )
-            return record.toEmail(body: body)
+            let labels = try loadEmailLabels(
+                db: db,
+                accountId: accountId,
+                mailbox: mailbox,
+                emailId: record.id
+            )
+            return record.toEmail(body: body, labels: labels)
         }
     }
 
@@ -225,6 +270,12 @@ extension LocalStore {
         try dbQueue.write { db in
             let accountId: String = accountId.uuidString
             for id in ids {
+                try EmailLabelRecord
+                    .filter(
+                        Column("accountId") == accountId && Column("mailbox") == mailbox
+                            && Column("emailId") == id
+                    )
+                    .deleteAll(db)
                 try EmailAttachmentRecord
                     .filter(
                         Column("accountId") == accountId && Column("mailbox") == mailbox
@@ -251,6 +302,9 @@ extension LocalStore {
     public func deleteEmails(in mailbox: String, accountId: UUID) throws {
         try dbQueue.write { db in
             let accountId: String = accountId.uuidString
+            try EmailLabelRecord
+                .filter(Column("accountId") == accountId && Column("mailbox") == mailbox)
+                .deleteAll(db)
             try EmailAttachmentRecord
                 .filter(Column("accountId") == accountId && Column("mailbox") == mailbox)
                 .deleteAll(db)
@@ -260,6 +314,25 @@ extension LocalStore {
             try EmailRecord
                 .filter(Column("accountId") == accountId && Column("mailbox") == mailbox)
                 .deleteAll(db)
+        }
+    }
+}
+
+// MARK: Label DB methods
+extension LocalStore {
+    public func loadLabels(accountId: UUID) throws -> [MessageLabel] {
+        try dbQueue.read { db in
+            try LabelRecord
+                .filter(Column("accountId") == accountId.uuidString)
+                .order(Column("sortOrder"), Column("name"))
+                .fetchAll(db)
+                .map(\.label)
+        }
+    }
+
+    public func saveLabel(_ label: MessageLabel, accountId: UUID) throws {
+        try dbQueue.write { db in
+            try LabelRecord(accountID: accountId, label: label).save(db)
         }
     }
 }
@@ -415,13 +488,13 @@ public struct EmailRecord: Codable, Identifiable, FetchableRecord, PersistableRe
         self.mailbox = mailbox
     }
 
-    public func toEmail(body: EmailBody? = nil) -> Email {
-        return Email(self, body: body)
+    public func toEmail(body: EmailBody? = nil, labels: Set<GmailLabel> = []) -> Email {
+        return Email(self, body: body, labels: labels)
     }
 }
 
 extension Email {
-    public init(_ record: EmailRecord, body: EmailBody?) {
+    public init(_ record: EmailRecord, body: EmailBody?, labels: Set<GmailLabel> = []) {
         self.init(
             from: record.from.map(\.value),
             sender: record.sender.map(\.value),
@@ -437,6 +510,7 @@ extension Email {
             subject: record.subject,
             body: body,
             flags: record.flags ?? [],
+            labels: labels,
             blobID: record.blobID,
             uid: record.uid.map { UID(rawValue: $0) },
             mailboxName: record.mailboxName,
@@ -686,6 +760,34 @@ private struct LocalStoreMigrator {
                     t.primaryKey(["accountId", "draftId", "ordinal"])
                     t.foreignKey(["draftId"], references: "draftRecord", columns: ["id"], onDelete: .cascade)
                 }
+            })
+
+        migrator.registerMigration(
+            "Create label tables",
+            migrate: { db in
+                try db.create(table: "labelRecord") { t in
+                    t.column("accountId").notNull()
+                    t.column("id").notNull()
+                    t.column("name").notNull()
+                    t.column("kind").notNull()
+                    t.column("rawToken").notNull()
+                    t.column("color")
+                    t.column("sortOrder")
+                    t.primaryKey(["accountId", "id"])
+                }
+                try db.create(table: "emailLabelRecord") { t in
+                    t.column("accountId").notNull()
+                    t.column("mailbox").notNull()
+                    t.column("emailId").notNull()
+                    t.column("labelId").notNull()
+                    t.column("rawToken").notNull()
+                    t.primaryKey(["accountId", "mailbox", "emailId", "labelId"])
+                }
+                try db.create(
+                    index: "emailLabelRecord_by_account_label",
+                    on: "emailLabelRecord",
+                    columns: ["accountId", "labelId"]
+                )
             })
     }
 

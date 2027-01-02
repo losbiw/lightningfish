@@ -155,6 +155,33 @@ public final class MailboxManager {
         }
     }
 
+    /// Adds or removes labels on messages, updating the server, local cache, and cached list.
+    public func setLabels(_ labels: [MessageLabel], add: Bool, on emails: [Email], in mailbox: Mailbox) async throws {
+        try await account.setLabels(labels, add: add, for: emails, in: mailbox)
+        let tokens: Set<String> = Set(labels.map(\.rawToken))
+        let changedIDs: Set<String> = Set(emails.map(\.id))
+        var updated: [Email] = []
+        for var email in emails {
+            if add {
+                email.labels.formUnion(labels.map(\.gmailLabel))
+            } else {
+                email.labels = Set(email.labels.filter { !tokens.contains($0.description) })
+            }
+            updated.append(email)
+        }
+        try store.cacheEmails(in: mailbox.name, accountId: account.id, emails: updated)
+        if var cached = self.emails[mailbox.name] {
+            for index in cached.indices where changedIDs.contains(cached[index].id) {
+                if add {
+                    cached[index].labels.formUnion(labels.map(\.gmailLabel))
+                } else {
+                    cached[index].labels = Set(cached[index].labels.filter { !tokens.contains($0.description) })
+                }
+            }
+            self.emails[mailbox.name] = cached
+        }
+    }
+
     /// Moves messages to another mailbox, updating the server, local cache, and cached list.
     public func move(_ emails: [Email], from mailbox: Mailbox, to destination: Mailbox) async throws {
         try await account.move(emails, from: mailbox, to: destination)

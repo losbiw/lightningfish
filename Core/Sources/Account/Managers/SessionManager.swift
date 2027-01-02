@@ -18,6 +18,7 @@ public final class SessionManager {
     private let preferences: UserPreferencesManager
     private let unifiedMailboxManager: UnifiedMailboxManager
     public let draftManager: DraftManager
+    public let labelManager: LabelManager
 
     public var selectedAccount: Account? {
         guard let selectedAccountId = preferences.selectedAccountId else {
@@ -51,6 +52,7 @@ public final class SessionManager {
         self.preferences = UserPreferencesManager(store: store, accounts: accountManager.allAccounts)
         self.unifiedMailboxManager = UnifiedMailboxManager(store: store)
         self.draftManager = DraftManager(store: store)
+        self.labelManager = LabelManager(store: store)
     }
 
     /// Loads persisted session state; call once when the app starts.
@@ -259,6 +261,34 @@ public final class SessionManager {
     /// Marks a single opened message as unread.
     public func markAsUnread(_ email: Email) async throws {
         try await setSeen(false, on: email)
+    }
+
+    /// Lists known labels for an account, defaulting to the selected account.
+    public func labels(for accountID: UUID? = nil) throws -> [MessageLabel] {
+        guard let id = accountID ?? selectedAccount?.id else { return [] }
+        return try labelManager.labels(for: id)
+    }
+
+    /// Adds or removes labels on messages in the selected mailbox.
+    public func setLabels(_ labels: [MessageLabel], add: Bool, for ids: some Sequence<String>) async throws {
+        let (manager, mailbox) = try currentMailbox()
+        let emails: [Email] = try emails(withIDs: ids, in: manager, mailbox: mailbox)
+        guard !emails.isEmpty else { return }
+        try await manager.setLabels(labels, add: add, on: emails, in: mailbox)
+    }
+
+    /// Adds or removes labels on one message.
+    public func setLabels(_ labels: [MessageLabel], add: Bool, on email: Email) async throws {
+        let (manager, mailbox) = try currentMailbox()
+        try await manager.setLabels(labels, add: add, on: [email], in: mailbox)
+    }
+
+    /// Saves a custom label definition for the selected account.
+    public func saveLabel(_ label: MessageLabel, accountID: UUID? = nil) throws {
+        guard let id = accountID ?? selectedAccount?.id else {
+            throw AccountError.session(.noMailboxExists)
+        }
+        try labelManager.save(label, for: id)
     }
 
     /// Adds or removes one flag on messages in the selected mailbox.

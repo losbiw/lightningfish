@@ -19,6 +19,7 @@ struct EmailCellView: View {
     let answered: Bool
     let hasAttachment: Bool
     let isThread: Bool
+    let labels: [MessageLabel]
 
     init(email: Email) {
         let from = email.from.first?.addresses.first
@@ -34,6 +35,9 @@ struct EmailCellView: View {
         self.answered = email.flags.contains(.answered)
         self.hasAttachment = !(email.body?.attachments.isEmpty ?? true)
         self.pinned = email.pinned
+        self.labels = email.labels.map(MessageLabel.init(gmailLabel:)).sorted {
+            ($0.sortOrder ?? Int.max, $0.name.lowercased()) < ($1.sortOrder ?? Int.max, $1.name.lowercased())
+        }
     }
 
     var body: some View {
@@ -109,6 +113,25 @@ struct EmailCellView: View {
                     .foregroundColor(.muted)
                     .font(.footnote)
                     .padding(.leading, 20)
+            }
+
+            if !labels.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 4) {
+                        ForEach(labels.prefix(3)) { label in
+                            Text(label.name)
+                                .font(.caption2)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(.gray.opacity(0.15)))
+                        }
+                        if labels.count > 3 {
+                            Text("+\(labels.count - 3)").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .padding(.leading, 20)
             }
         }
     }

@@ -404,6 +404,19 @@ public class IMAPClient {
         try await execute(command: UIDMoveCommand(identifiers, to: mailbox))
     }
 
+    /// Add or remove Gmail labels on messages identified by ``UID`` in the currently selected mailbox.
+    public func store(gmailLabels: [GmailLabel], operation: StoreOperation, for uids: [UID]) async throws {
+        guard !uids.isEmpty else { return }
+        let ranges = uids.map { MessageIdentifierRange<UID>($0) }
+        guard let identifiers = UIDSetNonEmpty(set: NIOIMAPCore.UIDSet(ranges)) else { return }
+        let labels: StoreGmailLabels = switch operation {
+        case .add: .add(silent: false, gmailLabels: gmailLabels)
+        case .remove: .remove(silent: false, gmailLabels: gmailLabels)
+        case .replace: .replace(silent: false, gmailLabels: gmailLabels)
+        }
+        try await execute(command: UIDStoreCommand(identifiers, data: .gmailLabels(labels)))
+    }
+
     /// Copy messages identified by ``UID`` to another mailbox in the currently selected mailbox.
     public func copy(uids: [UID], to mailbox: Mailbox.Name) async throws {
         guard !uids.isEmpty else { return }

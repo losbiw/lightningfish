@@ -15,6 +15,8 @@ public enum SMTPError: Error, CustomStringConvertible, Equatable {
     /// The server replied with an error, or another kind of error happened. The text is the server's reply, or the
     /// other error's description.
     case response(String)
+    /// The session didn't finish within the allowed time.
+    case timedOut
 
     /// Wrap any error: an `SMTPError` is kept as it is, and any other error becomes ``response(_:)`` with its localized
     /// description.
@@ -30,6 +32,7 @@ public enum SMTPError: Error, CustomStringConvertible, Equatable {
         case .requiredTLSNotConfigured: "Required TLS not configured"
         case .responseNotDecoded: "Response not decoded"
         case .response(let string): "Response: \(string)"
+        case .timedOut: "Timed out"
         }
     }
 }

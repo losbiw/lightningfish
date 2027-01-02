@@ -2,26 +2,78 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
 
+import Account
 import SwiftUI
 import Core
 
 /// A container view for composing or editing an email message.
 struct ComposeView: View {
+    @Environment(SessionManager.self) private var session: SessionManager
+    @Environment(AccountManager.self) private var accountManager: AccountManager
+    @Environment(\.dismiss) private var dismiss: DismissAction
+
     /// The optional email to edit. When nil, a new draft is composed.
-    @State var email: Email?
+    @State private var email: Email?
+    @State private var draft: EmailDraft
+    @State private var isSending: Bool = false
+    @State private var failure: Failure?
+
+    init(email: Email? = nil) {
+        self.email = email
+        _draft = State(initialValue: email.map { EmailDraft($0) } ?? EmailDraft())
+    }
+
+    /// Picks the selected account and its address when the view opens.
+    private func prepareDraft() {
+        guard draft.accountID == nil || accountManager.account(for: draft.accountID ?? UUID()) == nil else {
+            return
+        }
+        let account = session.selectedAccount ?? accountManager.allAccounts.first
+        draft.accountID = account?.id
+        if draft.from.value.isEmpty, let address = account?.emailAddress {
+            draft.from = address
+        }
+    }
+
+    private func send() {
+        guard !isSending else { return }
+        isSending = true
+        Task {
+            defer { isSending = false }
+            do {
+                guard let id = draft.accountID, let account = accountManager.account(for: id) else {
+                    throw AccountError.session(.noMailboxExists)
+                }
+                if draft.from.value.isEmpty, let address = account.emailAddress {
+                    draft.from = address
+                }
+                try await account.send(draft)
+                dismiss()
+            } catch {
+                failure = Failure(error, title: "Couldn't send the message")
+            }
+        }
+    }
 
     var body: some View {
-        EmailBodyView(email: email, editable: true)
+        EmailBodyView(draft: $draft)
             .toolbar {
                 ToolbarItem(placement: .trailing) {
-                    Button(action: {
-
-                    }) {
-                        Image(systemName: "archivebox")
-                            .foregroundStyle(.foreground)
+                    Button(action: send) {
+                        if isSending {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "paperplane")
+                                .foregroundStyle(.foreground)
+                        }
                     }
+                    .disabled(isSending || draft.recipients.isEmpty)
                 }
             }
+            .onAppear {
+                prepareDraft()
+            }
+            .errorAlert($failure)
     }
 }
 

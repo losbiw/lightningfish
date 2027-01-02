@@ -21,6 +21,25 @@ struct RequestEncoderTests {
         return buffer.readString(length: buffer.readableBytes)?.components(separatedBy: "\r\n").first { $0.hasPrefix("To: ") }
     }
 
+    @Test func encodeTransferData_writesCcButNotBcc() throws {
+        var buffer: ByteBuffer = ByteBuffer()
+        try RequestEncoder().encode(data: .transferData(.example), out: &buffer)
+        let text: String = buffer.readString(length: buffer.readableBytes) ?? ""
+        let headers: String = text.components(separatedBy: "\r\n\r\n").first ?? ""
+        #expect(headers.contains("Cc: Copied Recipient <cc@example.com>"))
+        #expect(!headers.contains("bcc@example.com"))
+        #expect(headers.contains("MIME-Version: 1.0"))
+    }
+
+    @Test func encodeAuthMechanisms() throws {
+        var buffer: ByteBuffer = ByteBuffer()
+        try RequestEncoder().encode(data: .authPlain(user: "user@example.com", password: "secret"), out: &buffer)
+        #expect(buffer.readString(length: buffer.readableBytes) == "AUTH PLAIN \(Data("\0user@example.com\0secret".utf8).base64EncodedString())\r\n")
+        try RequestEncoder().encode(data: .authXOAuth2(user: "user@example.com", token: "token"), out: &buffer)
+        let payload: String = "user=user@example.com\u{01}auth=Bearer token\u{01}\u{01}"
+        #expect(buffer.readString(length: buffer.readableBytes) == "AUTH XOAUTH2 \(Data(payload.utf8).base64EncodedString())\r\n")
+    }
+
     @Test func encode() throws {
         var buffer: ByteBuffer = ByteBuffer()
         try RequestEncoder().encode(data: .hello("smtp.example.com"), out: &buffer)
@@ -63,9 +82,11 @@ struct RequestEncoderTests {
 private let example: String = """
 From: Sender Name <sender@example.com>\r
 To: Recipient Name <recipient@example.com>, no.name@exmaple.com\r
+Cc: Copied Recipient <cc@example.com>\r
 Date: Thu, 06 Nov 2025 21:05:50 +0000\r
 Message-ID: <1762463150.A51D5B17@example.com>\r
 Subject: Example email subject\r
+MIME-Version: 1.0\r
 Content-Type: text/plain; charset="US-ASCII"\r
 \r
 Plain text body content (using only US-ASCII characters)\r

@@ -3,54 +3,64 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
 
 import Account
-import SwiftUI
 import Core
+import SwiftUI
+import UniformTypeIdentifiers
 
 /// A header view for composing an email.
 ///
-/// `ComposeHeaderView` manages sender selection, recipient address
-/// fields (To, Cc, Bcc, Reply-To), and the subject line. It supports expanding
-/// and collapsing additional recipient fields and can prepopulate values from an existing `Email`.
+/// `ComposeHeaderView` edits a shared ``EmailDraft``: sender selection, recipient
+/// address fields (To, Cc, Bcc, Reply-To), the subject line, and attachments. It
+/// supports expanding and collapsing additional recipient fields.
 struct ComposeHeaderView: View {
     /// Provides access to available accounts for sending emails.
     @Environment(AccountManager.self) private var accountManager: AccountManager
-    /// An optional email used to prepopulate header fields when replying or forwarding.
-    @State var email: Email?
-    /// The subject of the email.
-    @State private var subject: String = ""
-    /// The list of primary recipients.
-    @State private var toRecipients: [String] = []
-    /// The list of Reply-To addresses.
-    @State private var replyToRecipients: [String] = []
-    /// The list of carbon copy (Cc) recipients.
-    @State private var ccRecipients: [String] = []
-    /// The list of blind carbon copy (Bcc) recipients.
-    @State private var bccRecipients: [String] = []
-    /// The unique id of the currently selected sender account.
-    @State private var selectedSender: UUID = UUID()
+    /// The draft being composed.
+    @Binding private var draft: EmailDraft
     /// Controls whether the Cc and Bcc fields are visible.
     @State private var showCCBCC: Bool = false
     /// Controls whether the Reply-To field is visible.
     @State private var showReplyTo: Bool = false
+    @State private var showFileImporter: Bool = false
+    @State private var failure: Failure?
+
+    init(_ draft: Binding<EmailDraft>) {
+        _draft = draft
+    }
 
     /// A user-visible label reflecting the current Cc and Bcc counts.
     var ccBccString: String {
-        let ccString = (ccRecipients.count > 0) ? "Cc: \(ccRecipients.count)" : "Cc"
-        let bccString = (bccRecipients.count > 0) ? "Bcc \(bccRecipients.count)" : "Bcc"
+        let ccString = (draft.cc.count > 0) ? "Cc: \(draft.cc.count)" : "Cc"
+        let bccString = (draft.bcc.count > 0) ? "Bcc \(draft.bcc.count)" : "Bcc"
         return "\(ccString)/\(bccString)"
     }
 
-    /// Populates header fields from an existing email.
-    /// - Parameter email: The source email from which to populate the headers.
-    func populateFromEmail(_ email: Email?) {
-        guard let email else { return }
+    private var toBinding: Binding<[String]> {
+        Binding(
+            get: { draft.to.map(\.description) },
+            set: { draft.to = $0.map { EmailAddress($0) } }
+        )
+    }
 
-        subject = email.subject ?? subject
+    private var ccBinding: Binding<[String]> {
+        Binding(
+            get: { draft.cc.map(\.description) },
+            set: { draft.cc = $0.map { EmailAddress($0) } }
+        )
+    }
 
-        toRecipients = email.toStringArray
-        replyToRecipients = email.replyToStringArray
-        ccRecipients = email.ccStringArray
-        bccRecipients = email.bccStringArray
+    private var bccBinding: Binding<[String]> {
+        Binding(
+            get: { draft.bcc.map(\.description) },
+            set: { draft.bcc = $0.map { EmailAddress($0) } }
+        )
+    }
+
+    private var replyToBinding: Binding<[String]> {
+        Binding(
+            get: { draft.replyTo.map(\.description) },
+            set: { draft.replyTo = $0.map { EmailAddress($0) } }
+        )
     }
 
     /// The account selection field for the message sender.
@@ -60,16 +70,19 @@ struct ComposeHeaderView: View {
                 .fontWeight(.semibold)
                 .foregroundStyle(.gray)
 
-            Menu(accountManager.account(for: selectedSender)?.name ?? "select an account") {
+            Menu(accountManager.account(for: draft.accountID ?? UUID())?.emailAddress?.description ?? "select an account") {
                 ForEach(accountManager.allAccounts) { account in
                     Button {
-                        selectedSender = account.id
+                        draft.accountID = account.id
+                        if let address = account.emailAddress {
+                            draft.from = address
+                        }
                     } label: {
                         HStack {
                             Image(systemName: "checkmark")
-                                .tint(selectedSender == account.id ? .blue : .clear)
+                                .tint(draft.accountID == account.id ? .blue : .clear)
 
-                            Text(account.name)
+                            Text(account.emailAddress?.description ?? account.name)
                         }
                     }
                 }
@@ -98,13 +111,13 @@ struct ComposeHeaderView: View {
 
                 if showReplyTo {
                     Divider()
-                    MultiAddressBar("reply_to_header", $replyToRecipients)
+                    MultiAddressBar("reply_to_header", replyToBinding)
                 }
 
                 Divider()
 
                 HStack {
-                    MultiAddressBar("to_header", $toRecipients)
+                    MultiAddressBar("to_header", toBinding)
 
                     Button {
                         withAnimation {
@@ -125,9 +138,9 @@ struct ComposeHeaderView: View {
 
             if showCCBCC {
                 Divider()
-                MultiAddressBar("cc_header", $ccRecipients)
+                MultiAddressBar("cc_header", ccBinding)
                 Divider()
-                MultiAddressBar("bcc_header", $bccRecipients)
+                MultiAddressBar("bcc_header", bccBinding)
             }
 
             Divider()
@@ -136,18 +149,66 @@ struct ComposeHeaderView: View {
                 Text("subject_header")
                     .fontWeight(.semibold)
                     .foregroundStyle(.gray)
-                TextField("", text: $subject, axis: .vertical)
+                TextField("", text: $draft.subject, axis: .vertical)
                     .font(.subheadline)
                     .lineLimit(1...3)
             }
 
+            if !draft.attachments.isEmpty {
+                Divider()
+                ForEach(Array(draft.attachments.enumerated()), id: \.offset) { index, attachment in
+                    HStack {
+                        Image(systemName: "paperclip")
+                        Text(attachment.contentDisposition.file?.filename ?? "attachment")
+                            .lineLimit(1)
+                        Spacer()
+                        Button("", systemImage: "xmark") {
+                            draft.attachments.remove(at: index)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .font(.footnote)
+                }
+            }
+
             Divider()
+
+            Button {
+                showFileImporter = true
+            } label: {
+                Label("Add attachment", systemImage: "paperclip")
+                    .font(.footnote)
+            }
+            .buttonStyle(.plain)
         }
         .padding()
-        .onAppear {
-            selectedSender = accountManager.allAccounts.first?.id ?? UUID()
-            populateFromEmail(email)
+        .fileImporter(
+            isPresented: $showFileImporter,
+            allowedContentTypes: [.data],
+            allowsMultipleSelection: true
+        ) { result in
+            do {
+                for url in try result.get() {
+                    let accessing = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if accessing { url.stopAccessingSecurityScopedResource() }
+                    }
+                    let data = try Data(contentsOf: url)
+                    let filename = url.lastPathComponent
+                    let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+                    let contentType = ContentType(rawValue: mimeType) ?? .application("octet-stream")
+                    let attachment = EmailAttachment(
+                        data: data,
+                        contentType: contentType,
+                        contentDisposition: .attachment(.init(filename: filename, size: data.count))
+                    )
+                    draft.attachments.append(attachment)
+                }
+            } catch {
+                failure = Failure(error, title: "Couldn't add the attachment")
+            }
         }
+        .errorAlert($failure)
     }
 }
 
@@ -155,6 +216,6 @@ struct ComposeHeaderView: View {
     let store = try! LocalStore()
     let accountManager: AccountManager = AccountManager(store: store)
 
-    ComposeHeaderView()
+    ComposeHeaderView(.constant(EmailDraft()))
         .environment(accountManager)
 }

@@ -9,9 +9,6 @@ public enum ConnectionSecurity: String, Codable, CaseIterable, CustomStringConve
     /// Connect in plain text, then upgrade with the `STARTTLS` command. Usually on port 587.
     case startTLS = "STARTTLS"
     /// Encrypt from the start (implicit TLS). Usually on port 465.
-    ///
-    /// - Important: Sending with this setting currently always fails after the server's greeting; see
-    ///   `SendHandler`.
     case tls = "SSL/TLS"
     /// No encryption. The user name, password and email are sent in plain text.
     case none

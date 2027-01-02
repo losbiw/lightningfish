@@ -23,12 +23,33 @@ struct EmailBodyView: View {
     @FocusState private var keyboardShown: Bool
     @State var email: Email?
     let editable: Bool
+    private var draft: Binding<EmailDraft>?
 
     /// Creates a body view showing `html` when given, otherwise the email's HTML body (or an empty body).
     init(email: Email? = nil, html: String? = nil, editable: Bool) {
         self.email = email
         self.editable = editable
+        self.draft = nil
         _html = State(initialValue: html ?? email?.body?.html() ?? "")
+    }
+
+    /// Creates an editable body view bound to a draft.
+    init(draft: Binding<EmailDraft>) {
+        self.email = nil
+        self.editable = true
+        self.draft = draft
+        _html = State(initialValue: draft.wrappedValue.htmlBody)
+    }
+
+    /// The HTML binding the editor writes to: the draft when composing, otherwise local state.
+    private var htmlBinding: Binding<String> {
+        if let draft {
+            return Binding(
+                get: { draft.wrappedValue.htmlBody },
+                set: { draft.wrappedValue.htmlBody = $0 }
+            )
+        }
+        return $html
     }
 
     /// Keyboard focus, which ignores changes when the view isn't `editable`.
@@ -48,10 +69,10 @@ struct EmailBodyView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             ScrollView {
-                if (editable) {
-                    ComposeHeaderView(email: email)
+                if (editable), let draft {
+                    ComposeHeaderView(draft)
                 }
-                RichHTMLEditor(html: $html, selection: $selection, editable: editable, textAttributes: textAttributes)
+                RichHTMLEditor(html: htmlBinding, selection: $selection, editable: editable, textAttributes: textAttributes)
                     .handleLinkOpening(perform: { URL in
                         Task { @MainActor in
                             // This results in intermittent crashing when tapping on links, even when run on the main thread. There is significantly increased stability by using the `prefersInApp` option available in iOS 26 and later.

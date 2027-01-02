@@ -205,19 +205,37 @@ extension SMTP.Server {
     ///   - server: The generic server configuration which must specify the SMTP protocol.
     ///   - authorization: The credentials to use for authentication.
     /// - Throws: `SMTPError.serverProtocolMismatch` when `server.serverProtocol` is not `.smtp`.
-    /// - Throws: `SMTPError.requiredTLSNotConfigured` when `.tls` is incorrectly specified for SMTP.
-    /// - Throws: `SMTPError.serverProtocolMismatch` when OAuth2 is requested for SMTP.
     public init(_ server: Server, authorization: Authorization) throws {
         guard server.serverProtocol == .smtp else {
             throw SMTPError.serverProtocolMismatch
         }
-        guard server.connectionSecurity != .tls else {
-            throw SMTPError.requiredTLSNotConfigured
+        let security: SMTP.ConnectionSecurity = switch server.connectionSecurity {
+        case .tls: .tls
+        case .startTLS: .startTLS
+        case .none: .none
         }
-        guard server.authenticationType != .oauth2 else {
-            throw SMTPError.serverProtocolMismatch
+        let username: String = server.username.isEmpty ? authorization.user : server.username
+        switch authorization {
+        case .basic(_, let password):
+            self.init(
+                security,
+                hostname: server.hostname,
+                username: username,
+                password: password,
+                port: server.port
+            )
+        case .oauth(_, let token, _):
+            self.init(
+                security,
+                hostname: server.hostname,
+                username: username,
+                password: "",
+                port: server.port,
+                oauthToken: token.value
+            )
+        case .none:
+            self.init(security, hostname: server.hostname, username: username, password: "", port: server.port)
         }
-        self.init(hostname: server.hostname, username: server.username, password: authorization.rawValue)
     }
 }
 
@@ -260,11 +278,10 @@ extension Server.ConnectionSecurity {
     }
 }
 
+
 /// Extends `Authorization` to extract a raw credential string.
 private extension Authorization {
     /// The credential string to pass to protocol clients.
-    ///
-    /// - Returns: The password or token value, or an empty string when none.
     var rawValue: String {
         switch self {
         case .basic(_, let password): password

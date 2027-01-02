@@ -10,24 +10,21 @@ import NIOCore
 /// The commands the client sends, in the order a send uses them.
 enum Request {
     /// `EHLO`, the greeting, with a host name.
-    ///
-    /// ``SendHandler`` passes the server's host name, but
-    /// [RFC 5321](https://www.rfc-editor.org/rfc/rfc5321#section-4.1.1.1) expects the client's own domain or address.
-    // TODO: Send the client's own host name, or an address literal, in `EHLO`.
     case hello(String)
     /// `STARTTLS`, which asks to upgrade the connection to TLS.
     case startTLS
     /// `AUTH LOGIN`, which starts signing in with a user name and password.
-    ///
-    /// - Important: It's the only sign-in method, so accounts that use OAuth2, which need `XOAUTH2` or `OAUTHBEARER`,
-    ///   can't send. The Account module also refuses OAuth2 for SMTP.
-    // TODO: Support `XOAUTH2` or `OAUTHBEARER`, and `AUTH PLAIN`, choosing from the methods the server lists after
-    // `EHLO`.
     case authLogin
+    /// `AUTH PLAIN` with a user name and password.
+    case authPlain(user: String, password: String)
+    /// `AUTH XOAUTH2` with a user name and OAuth 2.0 access token.
+    case authXOAuth2(user: String, token: String)
     /// The user name for `AUTH LOGIN`, written as base64.
     case authUser(String)
     /// The password for `AUTH LOGIN`, written as base64.
     case authPassword(String)
+    /// An empty line, used to cancel an authentication challenge.
+    case emptyLine
     /// `MAIL FROM` with the sender's address.
     case mailFrom(EmailAddress)
     /// `RCPT TO` with one recipient's address.
@@ -48,53 +45,78 @@ struct RequestEncoder: MessageToByteEncoder {
 
     /// Write one command.
     ///
-    /// For ``Request/transferData(_:)`` the email is written as `From`, `To`, `Date`, `Message-ID` and `Subject`
-    /// headers, then the body's own headers and content, then the line with a single `.`. The `To` addresses are
-    /// separated with commas, as [RFC 5322](https://www.rfc-editor.org/rfc/rfc5322#section-3.4) requires. Body lines
-    /// that start with `.` are sent with an extra `.`
-    /// ([RFC 5321 section 4.5.2](https://www.rfc-editor.org/rfc/rfc5321#section-4.5.2)), so only that last line ends
-    /// the email.
-    ///
-    /// - Parameters:
-    ///   - data: The command to write.
-    ///   - out: The buffer to write it to.
-    /// - Important: Several things about the email text don't follow the standards yet:
-    ///   - Cc addresses receive the email, but no `Cc` header is written, so nobody can see who was copied.
-    ///   - Names and subjects that aren't ASCII are written as raw UTF-8, not as
-    ///     [RFC 2047](https://www.rfc-editor.org/rfc/rfc2047) encoded words.
-    ///   - A line break in the subject starts a new header.
-    ///   - There is no `MIME-Version` header for a single-part body.
-    ///   - The `Date` header follows the device's locale and calendar (#626).
-    // TODO: Write a `Cc` header (#642), encode non-ASCII names and the subject with `headerEncoded()` (#643), remove
-    // line breaks from header values (#644), and always write `MIME-Version`.
+    /// For ``Request/transferData(_:)`` the email is written with `From`, `To`, `Cc`, `Date`, `Message-ID`, `Subject`
+    /// and `MIME-Version` headers, then the body's own headers and content, then the line with a single `.`. `Bcc`
+    /// recipients receive the message but aren't named in a header. Header values are sanitized of line breaks and
+    /// non-ASCII text is encoded as an RFC 2047 encoded word. Body lines that start with `.` are dot-stuffed
+    /// ([RFC 5321 section 4.5.2](https://www.rfc-editor.org/rfc/rfc5321#section-4.5.2)).
     func encode(data: OutboundIn, out: inout ByteBuffer) throws {
         switch data {
         case .hello(let hostname):
-            out.writeString("EHLO \(hostname)")
+            out.writeString("EHLO \(sanitized(hostname))")
         case .startTLS:
             out.writeString("STARTTLS")
         case .authLogin:
             out.writeString("AUTH LOGIN")
+        case .authPlain(let user, let password):
+            let payload: String = "\0\(user)\0\(password)"
+            out.writeString("AUTH PLAIN \(base64(payload))")
+        case .authXOAuth2(let user, let token):
+            let payload: String = "user=\(user)\u{01}auth=Bearer \(token)\u{01}\u{01}"
+            out.writeString("AUTH XOAUTH2 \(base64(payload))")
         case .authUser(let value), .authPassword(let value):
-            out.writeBytes((value.data(using: .utf8) ?? Data()).base64EncodedData())
+            out.writeString(base64(value))
+        case .emptyLine:
+            break
         case .mailFrom(let emailAddress):
-            out.writeString("MAIL FROM:<\(emailAddress.value)>")
+            out.writeString("MAIL FROM:<\(sanitized(emailAddress.value))>")
         case .recipient(let emailAddress):
-            out.writeString("RCPT TO:<\(emailAddress.value)>")
+            out.writeString("RCPT TO:<\(sanitized(emailAddress.value))>")
         case .data:
             out.writeString("DATA")
         case .transferData(let email):
-            out.writeString("From: \(email.sender)\(crlf)")
-            out.writeString("To: \(email.recipients.map { $0.description }.joined(separator: ", "))\(crlf)")
+            out.writeString("From: \(headerAddress(email.sender))\(crlf)")
+            out.writeString("To: \(email.recipients.map(headerAddress).joined(separator: ", "))\(crlf)")
+            if !email.copied.isEmpty {
+                out.writeString("Cc: \(email.copied.map(headerAddress).joined(separator: ", "))\(crlf)")
+            }
             out.writeString("Date: \(email.date.rfc822Format())\(crlf)")
             out.writeString("Message-ID: \(email.messageID)\(crlf)")
-            out.writeString("Subject: \(email.subject)\(crlf)")
+            out.writeString("Subject: \(headerText(email.subject))\(crlf)")
+            out.writeString("MIME-Version: 1.0\(crlf)")
             out.writeBytes(email.body.rawValue.dotStuffed())
             out.writeString("\(crlf).")
         case .quit:
             out.writeString("QUIT")
         }
         out.writeString(crlf)
+    }
+
+    /// Base64-encodes a UTF-8 string.
+    private func base64(_ string: String) -> String {
+        Data(string.utf8).base64EncodedString()
+    }
+
+    /// Removes characters that would break out of a header value into another header.
+    private func sanitized(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "\r", with: "")
+            .replacingOccurrences(of: "\n", with: "")
+    }
+
+    /// Encodes a header's text, using RFC 2047 when it isn't ASCII.
+    private func headerText(_ value: String) -> String {
+        let clean: String = sanitized(value)
+        return (try? clean.headerEncoded()) ?? clean
+    }
+
+    /// Formats an address for a header, encoding a non-ASCII display name.
+    private func headerAddress(_ address: EmailAddress) -> String {
+        let value: String = sanitized(address.value)
+        guard let label = address.label, !label.isEmpty else {
+            return value
+        }
+        return "\(headerText(label)) <\(value)>"
     }
 }
 

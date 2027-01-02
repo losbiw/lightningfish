@@ -6,45 +6,52 @@ import NIOCore
 
 /// A reply from the server, reduced to success or failure.
 enum Response {
-    /// A positive reply (2xx or 3xx): the code, and the text after it.
+    /// A positive reply (2xx or 3xx): the code, and all lines' text.
     case ok(Int, String)
-    /// A negative or unexpected reply: the whole line.
+    /// A negative or unexpected reply: the whole reply.
     case error(String)
 }
 
-/// Turns each line from the server into a ``Response``, and skips the continuation lines of a multiline reply.
+/// Turns server lines into a complete ``Response``, joining multiline replies.
 ///
-/// Each line is read as a three-digit code followed by a space (the last line of a reply) or a hyphen (more lines
-/// follow). A last line with a 2xx or 3xx code becomes ``Response/ok(_:_:)``, a continuation line is dropped, and any
-/// other line becomes ``Response/error(_:)``.
-///
-/// - Important: A reply that is only a code, such as `250` with no text, which
-///   [RFC 5321](https://www.rfc-editor.org/rfc/rfc5321#section-4.2) allows, can't be read and fails with
-///   ``SMTPError/responseNotDecoded``. Because continuation lines are dropped, the capabilities the server lists
-///   after `EHLO` are never seen.
-// TODO: Accept a code with no text, and keep the `EHLO` capability lines so the client can check for STARTTLS and AUTH.
-final class ResponseHandler: ChannelInboundHandler, Sendable {
+/// Each line starts with a three-digit code followed by a space (the last line of a reply), a hyphen (more lines
+/// follow), or nothing (a code-only last line). A last line with a 2xx or 3xx code becomes ``Response/ok(_:_:)`` with
+/// all the lines' text joined by newlines, and any other reply becomes ``Response/error(_:)``.
+final class ResponseHandler: ChannelInboundHandler, @unchecked Sendable {
 
     // MARK: ChannelInboundHandler
     typealias InboundIn = ByteBuffer
     typealias InboundOut = Response
 
+    private var lines: [String] = []
+
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         var buffer: ByteBuffer = unwrapInboundIn(data)
-        guard let prefix: String = buffer.readString(length: 4),
-            let code: Int = Int(prefix.dropLast())
-        else {
+        guard let codeText: String = buffer.readString(length: 3), let code: Int = Int(codeText) else {
             context.fireErrorCaught(SMTPError.responseNotDecoded)
             return
         }
-        let string: String = buffer.readString(length: buffer.readableBytes) ?? ""
-        switch (prefix.first!, prefix.last!) {
-        case ("2", " "), ("3", " "):
-            context.fireChannelRead(wrapInboundOut(.ok(code, string)))
-        case (_, "-"):
-            break  // Ignore messages except OK and error
+        let separator: Character? = (buffer.readString(length: 1) ?? "").first
+        let lineText: String = buffer.readString(length: buffer.readableBytes) ?? ""
+        lines.append(lineText)
+
+        switch separator {
+        case "-":
+            return  // More lines follow
+        case " ", nil:
+            break
         default:
-            context.fireChannelRead(wrapInboundOut(.error("\(prefix)\(string)")))
+            context.fireErrorCaught(SMTPError.responseNotDecoded)
+            return
+        }
+
+        let fullText: String = lines.joined(separator: "\n")
+        lines.removeAll(keepingCapacity: true)
+        switch code / 100 {
+        case 2, 3:
+            context.fireChannelRead(wrapInboundOut(.ok(code, fullText)))
+        default:
+            context.fireChannelRead(wrapInboundOut(.error("\(code) \(fullText)")))
         }
     }
 }

@@ -77,6 +77,12 @@ public struct MethodSetResponse: MethodResponse {
         self.id = id
     }
 
+    /// The server-assigned id of an object created under `creationId`, when the server returned one.
+    public func createdID(for creationId: String) -> String? {
+        guard let object: [String: Any] = created[creationId] as? [String: Any] else { return nil }
+        return object["id"] as? String
+    }
+
     // MARK: MethodResponse
     public let name: String
     public let id: UUID

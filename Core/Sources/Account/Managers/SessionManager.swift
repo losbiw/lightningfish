@@ -134,6 +134,43 @@ public final class SessionManager {
         return try await mailboxManager.loadEmails(in: mailbox, page: page)
     }
 
+    /// Creates a folder on an account, optionally inside a parent folder.
+    public func createMailbox(named name: String, in parent: Mailbox? = nil, accountID: UUID? = nil) async throws {
+        let manager = try mailboxManager(for: accountID)
+        try await manager.createMailbox(named: name, in: parent)
+    }
+
+    /// Renames a folder and keeps the selected-folder preference in sync.
+    public func renameMailbox(_ mailbox: Mailbox, to name: String, accountID: UUID? = nil) async throws {
+        let manager = try mailboxManager(for: accountID)
+        let oldName: String = mailbox.name
+        let newName: String = try await manager.rename(mailbox, to: name)
+        try preferences.renameMailbox(from: oldName, to: newName, for: manager.account.id)
+    }
+
+    /// Deletes a folder, clears its cache, and updates the selected-folder preference.
+    public func deleteMailbox(_ mailbox: Mailbox, accountID: UUID? = nil) async throws {
+        let manager = try mailboxManager(for: accountID)
+        try await manager.delete(mailbox)
+        try preferences.removeMailbox(mailbox.name, for: manager.account.id)
+    }
+
+    /// Subscribes to or unsubscribes from a folder.
+    public func setSubscribed(_ mailbox: Mailbox, _ isSubscribed: Bool, accountID: UUID? = nil) async throws {
+        let manager = try mailboxManager(for: accountID)
+        if isSubscribed {
+            try await manager.subscribe(mailbox)
+        } else {
+            try await manager.unsubscribe(mailbox)
+        }
+    }
+
+    /// Refreshes the mailboxes of one account.
+    public func refreshMailboxes(accountID: UUID) async throws {
+        let manager = try mailboxManager(for: accountID)
+        try await manager.refreshMailboxes()
+    }
+
     /// Loads a message's full body for the selected mailbox.
     public func emailWithBody(for uid: UID) async throws -> Email? {
         updateMailboxManagers()
@@ -253,6 +290,21 @@ public final class SessionManager {
         let emails: [Email] = try emails(withIDs: ids, in: manager, mailbox: mailbox)
         guard !emails.isEmpty else { return }
         try await manager.setFlags([.seen], add: seen, on: emails, in: mailbox)
+    }
+
+    private func mailboxManager(for accountID: UUID?) throws -> MailboxManager {
+        if let accountID {
+            guard let manager = unifiedMailboxManager.mailboxManagers.first(where: { $0.account.id == accountID }) else {
+                throw AccountError.session(.noMailboxExists)
+            }
+            return manager
+        }
+        guard let account = selectedAccount,
+            let mailboxManager = unifiedMailboxManager.mailboxManager(for: account)
+        else {
+            throw AccountError.session(.noMailboxExists)
+        }
+        return mailboxManager
     }
 
     private func currentMailbox() throws -> (MailboxManager, Mailbox) {

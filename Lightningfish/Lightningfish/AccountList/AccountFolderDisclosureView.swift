@@ -20,13 +20,44 @@ import SwiftUI
 ///   account.
 struct AccountFolderDisclosureView: View {
     @Environment(FolderManager.self) private var folderManager: FolderManager
+    @Environment(SessionManager.self) private var session: SessionManager
     @State private var isExpanded: Bool = false
+    @State private var prompt: FolderPrompt?
+    @State private var deleteTarget: Mailbox?
+    @State private var failure: Failure?
     var select: (Mailbox) -> Void
+
+    private var actions: FolderRowActions {
+        let accountID: UUID = folderManager.account.id
+        return FolderRowActions(
+            createChild: { prompt = .create(parent: $0, accountID: accountID) },
+            rename: { prompt = .rename($0, accountID: accountID) },
+            delete: { deleteTarget = $0 },
+            toggleSubscription: { mailbox in
+                Task {
+                    do {
+                        try await session.setSubscribed(mailbox, !mailbox.isSubscribed, accountID: accountID)
+                    } catch {
+                        failure = Failure(error, title: "Couldn't update the folder")
+                    }
+                }
+            },
+            refresh: {
+                Task {
+                    do {
+                        try await session.refreshMailboxes(accountID: accountID)
+                    } catch {
+                        failure = Failure(error, title: "Couldn't load folders")
+                    }
+                }
+            }
+        )
+    }
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             ForEach(folderManager.folders) { folder in
-                MailboxDropdownRowView(folder: folder, select: select)
+                MailboxDropdownRowView(folder: folder, select: select, actions: actions)
             }
             .padding(.vertical, 10)
         } label: {
@@ -50,6 +81,13 @@ struct AccountFolderDisclosureView: View {
                 if (!isExpanded && folderManager.unreadCount > 0) {
                     UnreadCounter(unreadCount: folderManager.unreadCount, hasNew: false)
                 }
+                Button {
+                    prompt = .create(parent: nil, accountID: folderManager.account.id)
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.black)
             }.padding(.vertical, 10)
                 .safeAreaPadding(.horizontal)
         }.padding(.horizontal, 10)
@@ -57,6 +95,43 @@ struct AccountFolderDisclosureView: View {
                 RoundedRectangle(cornerRadius: 24)
                     .foregroundStyle(.white)
             }
+            .sheet(item: $prompt) { prompt in
+                FolderNameEditor(prompt: prompt) { name in
+                    Task {
+                        do {
+                            switch prompt {
+                            case .create(let parent, let accountID):
+                                try await session.createMailbox(named: name, in: parent, accountID: accountID)
+                            case .rename(let mailbox, let accountID):
+                                try await session.renameMailbox(mailbox, to: name, accountID: accountID)
+                            }
+                        } catch {
+                            failure = Failure(error, title: "Couldn't update the folder")
+                        }
+                    }
+                }
+            }
+            .confirmationDialog(
+                "Delete folder?",
+                isPresented: Binding(
+                    get: { deleteTarget != nil },
+                    set: { if !$0 { deleteTarget = nil } }
+                ),
+                presenting: deleteTarget
+            ) { mailbox in
+                Button("Delete", role: .destructive) {
+                    let accountID: UUID = folderManager.account.id
+                    Task {
+                        do { try await session.deleteMailbox(mailbox, accountID: accountID) } catch {
+                            failure = Failure(error, title: "Couldn't delete the folder")
+                        }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { mailbox in
+                Text("Delete “\(mailbox.name)”? Messages in it may also be deleted on the server.")
+            }
+            .errorAlert($failure)
     }
 }
 

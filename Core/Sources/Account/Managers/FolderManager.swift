@@ -62,10 +62,55 @@ public final class FolderManager {
     /// - Important: One separator is used for the whole account: that of the first mailbox that has one. If no
     ///   mailbox has one, the separator from the last refresh is kept.
     public func refreshFolders(mailboxes: [Mailbox]) async {
+        if account.emailProtocol == .jmap || mailboxes.contains(where: { $0.parentID != nil }) {
+            folders = Self.treeByParentID(from: mailboxes)
+            return
+        }
         if let pathSeparator: Character = mailboxes.lazy.compactMap(\.pathSeparator).first {
             self.pathSeparator = pathSeparator
         }
         folders = Self.tree(from: mailboxes, separator: pathSeparator)
+    }
+
+    /// Build a folder tree from JMAP-style parent identifiers.
+    static func treeByParentID(from mailboxes: [Mailbox]) -> [Folder] {
+        let byParent: [String?: [Mailbox]] = Dictionary(grouping: mailboxes, by: \.parentID)
+        let ids: Set<String> = Set(mailboxes.map(\.id))
+
+        func children(of parentID: String?) -> [Folder] {
+            (byParent[parentID] ?? []).map { mailbox in
+                Folder(
+                    name: mailbox.name,
+                    path: mailbox.name,
+                    unreadEmails: mailbox.unreadEmails,
+                    totalEmails: mailbox.totalEmails,
+                    id: mailbox.id,
+                    mailbox: mailbox,
+                    subfolders: children(of: mailbox.id)
+                )
+            }
+        }
+
+        var folders: [Folder] = children(of: nil)
+        // Orphans whose parent isn't listed still appear instead of disappearing.
+        let seen: Set<String> = Set(flattenedIDs(folders))
+        for mailbox in mailboxes where !seen.contains(mailbox.id) && !(mailbox.parentID.map(ids.contains) ?? false) {
+            folders.append(
+                Folder(
+                    name: mailbox.name,
+                    path: mailbox.name,
+                    unreadEmails: mailbox.unreadEmails,
+                    totalEmails: mailbox.totalEmails,
+                    id: mailbox.id,
+                    mailbox: mailbox,
+                    subfolders: children(of: mailbox.id)
+                ))
+        }
+        return folders
+    }
+
+    private static func flattenedIDs(_ folders: [Folder]) -> [String] {
+        folders.flatMap { [$0.id] + flattenedIDs($0.subfolders) }
     }
 
     /// Arrange a flat list of mailboxes into a tree of folders, by splitting each mailbox's name into path levels.

@@ -98,6 +98,11 @@ struct DrawerContent: View {
                 }
                 .environment(manager.folderManager)
             }
+            NavigationLink(destination: FolderManagementView()) {
+                Label("Manage folders", systemImage: "folder.badge.gearshape")
+                    .font(.subheadline)
+            }
+            .padding(.top)
         }
         .task {
             session.updateMailboxManagers()

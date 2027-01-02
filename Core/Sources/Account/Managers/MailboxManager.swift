@@ -173,19 +173,105 @@ public final class MailboxManager {
 
     /// Create a new mailbox with the given name.
     public func createMailbox(_ name: String) async throws {
-        try await account.createMailbox(name)
+        try await createMailbox(named: name, in: nil)
+    }
+
+    /// Create a folder, optionally beneath a parent.
+    public func createMailbox(named name: String, in parent: Mailbox?) async throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw AccountError.validation("Enter a folder name.")
+        }
+        let separator: Character = folderManager.pathSeparator
+        guard !trimmed.contains(separator) else {
+            throw AccountError.validation("Folder names can't contain \"\(separator)\".")
+        }
+        if let parent {
+            guard parent.canCreateSubfolder else {
+                throw AccountError.validation("This folder doesn't allow subfolders.")
+            }
+            guard !parent.isSystemFolder || parent.role == nil else {
+                throw AccountError.validation("This folder can't have subfolders.")
+            }
+        }
+
+        if account.emailProtocol == .imap {
+            let fullName: String = parent.map { "\($0.name)\(separator)\(trimmed)" } ?? trimmed
+            guard !mailboxes.contains(where: { $0.name.caseInsensitiveCompare(fullName) == .orderedSame }) else {
+                throw AccountError.validation("A folder with that name already exists.")
+            }
+            try await account.createMailbox(fullName)
+        } else {
+            let siblings = mailboxes.filter { $0.parentID == parent?.id }
+            guard !siblings.contains(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) else {
+                throw AccountError.validation("A folder with that name already exists.")
+            }
+            try await account.createMailbox(trimmed, parentID: parent?.id)
+        }
         try await refreshMailboxes()
     }
 
-    /// Rename the specified mailbox.
-    public func rename(_ mailbox: Mailbox, to name: String) async throws {
-        try await account.rename(mailbox, to: name)
+    /// Rename the specified mailbox to a new display name.
+    ///
+    /// - Returns: The mailbox's new full name.
+    @discardableResult
+    public func rename(_ mailbox: Mailbox, to name: String) async throws -> String {
+        guard mailbox.canRename else {
+            throw AccountError.validation("This folder can't be renamed.")
+        }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw AccountError.validation("Enter a folder name.")
+        }
+        let separator: Character = folderManager.pathSeparator
+        guard !trimmed.contains(separator) else {
+            throw AccountError.validation("Folder names can't contain \"\(separator)\".")
+        }
+
+        let newFullName: String
+        let siblings: [Mailbox]
+        if account.emailProtocol == .imap {
+            let parts = mailbox.name.components(separatedBy: "\(separator)")
+            if parts.count > 1 {
+                let parentPath = parts.dropLast().joined(separator: "\(separator)")
+                newFullName = "\(parentPath)\(separator)\(trimmed)"
+                siblings = mailboxes.filter {
+                    $0.name.hasPrefix("\(parentPath)\(separator)") && $0.id != mailbox.id
+                }
+            } else {
+                newFullName = trimmed
+                siblings = mailboxes.filter { !$0.name.contains("\(separator)") && $0.id != mailbox.id }
+            }
+        } else {
+            newFullName = trimmed
+            siblings = mailboxes.filter { $0.parentID == mailbox.parentID && $0.id != mailbox.id }
+        }
+
+        let siblingName: String = account.emailProtocol == .imap
+            ? String(newFullName.components(separatedBy: "\(separator)").last ?? newFullName)
+            : trimmed
+        guard !siblings.contains(where: { $0.name.caseInsensitiveCompare(siblingName) == .orderedSame && account.emailProtocol != .imap
+            || $0.name.caseInsensitiveCompare(newFullName) == .orderedSame })
+        else {
+            throw AccountError.validation("A folder with that name already exists.")
+        }
+
+        try await account.rename(mailbox, to: newFullName)
+        try store.deleteEmails(in: mailbox.name, accountId: account.id)
+        self.emails.removeValue(forKey: mailbox.name)
         try await refreshMailboxes()
+        return newFullName
     }
 
     /// Delete the specified mailbox.
     public func delete(_ mailbox: Mailbox) async throws {
+        guard mailbox.canDelete else {
+            throw AccountError.validation("This folder can't be deleted.")
+        }
         try await account.delete(mailbox)
+        try store.deleteEmails(in: mailbox.name, accountId: account.id)
+        self.emails.removeValue(forKey: mailbox.name)
+        self.hasMore.removeValue(forKey: mailbox.name)
         try await refreshMailboxes()
     }
 

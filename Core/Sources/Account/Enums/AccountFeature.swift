@@ -51,3 +51,14 @@ extension Mailbox.Rights {
     /// Whether the folder may be deleted.
     public var supportsDelete: Bool { mayDelete }
 }
+
+extension Mailbox {
+    /// Whether this is INBOX or a standard role folder whose destructive actions should be hidden.
+    public var isSystemFolder: Bool {
+        role != nil || name.caseInsensitiveCompare("INBOX") == .orderedSame
+    }
+    public var canCreateSubfolder: Bool { rights.mayCreateChild }
+    public var canRename: Bool { !isSystemFolder && rights.mayRename }
+    public var canDelete: Bool { !isSystemFolder && rights.mayDelete }
+    public var canChangeSubscription: Bool { name.caseInsensitiveCompare("INBOX") != .orderedSame }
+}

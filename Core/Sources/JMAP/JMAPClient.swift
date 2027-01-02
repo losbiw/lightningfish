@@ -99,16 +99,21 @@ public class JMAPClient {
             throw JMAPError.method(.accountNotFound)
         }
         logger?.info("Creating \"\(mailbox.name)\" mailbox…")
+        let creationID: String = "c-\(UUID().uuidString)"
+        var properties: [String: Any] = [
+            "name": mailbox.name,
+            "isSubscribed": mailbox.isSubscribed
+        ]
+        if let parentID: String = mailbox.parentID {
+            properties["parentId"] = parentID
+        }
         return try await URLSession.shared.jmapAPI(
             [
                 Mailbox.SetMethod(
                     accountID,
                     actions: [
                         .create([
-                            mailbox.id: [
-                                "name": mailbox.name,
-                                "isSubscribed": mailbox.isSubscribed
-                            ]
+                            creationID: properties
                         ])
                     ])
             ], url: session.apiURL, authorization: server.authorization!
@@ -121,16 +126,20 @@ public class JMAPClient {
             throw JMAPError.method(.accountNotFound)
         }
         logger?.info("Updating \"\(mailbox.name)\" mailbox…")
+        var properties: [String: Any] = [
+            "name": mailbox.name,
+            "isSubscribed": mailbox.isSubscribed
+        ]
+        if let parentID: String = mailbox.parentID {
+            properties["parentId"] = parentID
+        }
         return try await URLSession.shared.jmapAPI(
             [
                 Mailbox.SetMethod(
                     accountID,
                     actions: [
                         .update([
-                            mailbox.id: [
-                                "name": mailbox.name,
-                                "isSubscribed": mailbox.isSubscribed
-                            ]
+                            mailbox.id: properties
                         ])
                     ])
             ], url: session.apiURL, authorization: server.authorization!

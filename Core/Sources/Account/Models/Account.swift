@@ -595,12 +595,12 @@ extension Account {
     ///
     /// - Parameter name: The full name of the new mailbox.
     /// - Throws: An error if the server refuses or the request fails.
-    public func createMailbox(_ name: String) async throws {
+    public func createMailbox(_ name: String, parentID: String? = nil) async throws {
         switch emailProtocol {
         case .imap:
             try await imapClient.create(mailbox: IMAP.Mailbox.Name(name))
         case .jmap:
-            try await jmapClient.create(mailbox: JMAP.Mailbox(name: name))
+            try await jmapClient.create(mailbox: JMAP.Mailbox(name: name, parentID: parentID))
         }
     }
 
@@ -615,7 +615,8 @@ extension Account {
         case .imap:
             try await imapClient.rename(mailbox: IMAP.Mailbox.Name(mailbox.name), to: IMAP.Mailbox.Name(name))
         case .jmap:
-            try await jmapClient.update(mailbox: JMAP.Mailbox(name: name, isSubscribed: mailbox.isSubscribed, id: mailbox.id))
+            try await jmapClient.update(
+                mailbox: JMAP.Mailbox(name: name, parentID: mailbox.parentID, isSubscribed: mailbox.isSubscribed, id: mailbox.id))
         }
     }
 
@@ -648,7 +649,8 @@ extension Account {
                 try await client.unsubscribe(mailbox: IMAP.Mailbox.Name(mailbox.name))
             }
         case .jmap:
-            try await jmapClient.update(mailbox: JMAP.Mailbox(name: mailbox.name, isSubscribed: isSubscribed, id: mailbox.id))
+            try await jmapClient.update(
+                mailbox: JMAP.Mailbox(name: mailbox.name, parentID: mailbox.parentID, isSubscribed: isSubscribed, id: mailbox.id))
         }
     }
 }

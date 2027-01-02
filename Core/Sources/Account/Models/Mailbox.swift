@@ -26,6 +26,8 @@ public struct Mailbox: CustomStringConvertible, Hashable, Identifiable, Sendable
 
     public let role: Role?
     public let rights: Rights
+    /// The parent mailbox's identifier for protocols that model folders as a parent tree (JMAP).
+    public let parentID: String?
     public var name: String
     /// The character the server uses between the levels of a mailbox path, such as `/` or `.`; `nil` if it has none.
     ///
@@ -63,9 +65,11 @@ public struct Mailbox: CustomStringConvertible, Hashable, Identifiable, Sendable
         isSubscribed: Bool = true,
         unreadEmails: Int? = nil,
         totalEmails: Int? = nil,
+        parentID: String? = nil,
         id: String? = nil
     ) {
         self.name = name
+        self.parentID = parentID
         self.pathSeparator = pathSeparator
         self.role = role
         self.rights = rights
@@ -89,6 +93,7 @@ extension Mailbox {
     ///   generated and transferred during the same app session to provide stability.
     init(_ mailbox: (IMAP.Mailbox, IMAP.Mailbox.Status?), id: String? = nil) {
         self.name = mailbox.0.path.name.description
+        self.parentID = nil
         self.pathSeparator = mailbox.0.path.pathSeparator
         self.role = mailbox.0.path.suggestedRole  // Map JMAP mailbox roles to IMAP mailboxes
         self.rights = mailbox.0.path.suggestedRights  // Shim mailbox permissions until IMAP MYRIGHTS implemented
@@ -103,6 +108,7 @@ extension Mailbox {
     /// - Parameter mailbox: The JMAP mailbox to map from.
     init(_ mailbox: JMAP.Mailbox) {
         self.name = mailbox.name
+        self.parentID = mailbox.parentID
         self.pathSeparator = nil  // JMAP mailboxes have a parent, not a path
         self.role = mailbox.role
         self.rights = mailbox.rights

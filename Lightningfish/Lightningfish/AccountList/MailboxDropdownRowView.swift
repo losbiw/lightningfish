@@ -32,21 +32,41 @@ struct MailboxDropdownRowView: View {
 
     /// Called with the mailbox of the folder whose row is tapped, this one or a nested one.
     var select: (Mailbox) -> Void
+    /// Folder management actions shown in the row's context menu.
+    var actions: FolderRowActions? = nil
 
     var body: some View {
         if folder.subfolders.count > 0 {
             DisclosureGroup(isExpanded: $isExpanded) {
                 ForEach(folder.subfolders) { subfolder in
-                    MailboxDropdownRowView(folder: subfolder, select: select)
+                    MailboxDropdownRowView(folder: subfolder, select: select, actions: actions)
                 }
             } label: {
                 label
+                    .contextMenu {
+                        if let actions {
+                            if let mailbox = folder.mailbox {
+                                folderMenu(mailbox, actions: actions)
+                            } else {
+                                Button("Refresh") { actions.refresh() }
+                            }
+                        }
+                    }
             }.font(.subheadline)
                 .padding(.leading)
         } else {
             label
                 .padding(.leading)
                 .font(.subheadline)
+                .contextMenu {
+                    if let actions {
+                        if let mailbox = folder.mailbox {
+                            folderMenu(mailbox, actions: actions)
+                        } else {
+                            Button("Refresh") { actions.refresh() }
+                        }
+                    }
+                }
         }
 
     }
@@ -74,6 +94,26 @@ struct MailboxDropdownRowView: View {
             if showsUnread {
                 UnreadCounter(unreadCount: folder.aggregatedUnreadCount(), hasNew: false)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func folderMenu(_ mailbox: Mailbox, actions: FolderRowActions) -> some View {
+        if mailbox.canCreateSubfolder {
+            Button("New subfolder") { actions.createChild(mailbox) }
+        }
+        if mailbox.canRename {
+            Button("Rename") { actions.rename(mailbox) }
+        }
+        if mailbox.canChangeSubscription {
+            Button(mailbox.isSubscribed ? "Unsubscribe" : "Subscribe") {
+                actions.toggleSubscription(mailbox)
+            }
+        }
+        Button("Refresh") { actions.refresh() }
+        if mailbox.canDelete {
+            Divider()
+            Button("Delete", role: .destructive) { actions.delete(mailbox) }
         }
     }
 

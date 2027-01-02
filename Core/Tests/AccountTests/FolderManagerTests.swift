@@ -178,6 +178,20 @@ struct FolderManagerTests {
         #expect(actual == expected)
     }
 
+    @Test func refreshFolders_usesParentIds_whenJMAPMailboxesHaveParents() async {
+        let manager: FolderManager = FolderManager(account: Account("alice@example.com"))
+        let input: [Mailbox] = [
+            Mailbox("Work", id: "work"),
+            Mailbox("Q1", parentID: "work", id: "q1"),
+            Mailbox("Jan", parentID: "q1", id: "jan"),
+            Mailbox("INBOX", id: "inbox")
+        ]
+
+        await manager.refreshFolders(mailboxes: input)
+
+        #expect(outline(manager.folders) == ["Work", "  Q1", "    Jan", "INBOX"])
+    }
+
     //Expect: Keep the separator from the earlier refresh.
     //Case: When a later refresh brings no mailbox that reports one.
     @Test func refreshFolders_keepsEarlierSeparator_whenLaterRefreshReportsNone() async {

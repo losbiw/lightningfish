@@ -94,6 +94,32 @@ public final class UserPreferencesManager {
         }
     }
 
+    /// Updates the stored mailbox selection when a folder is renamed.
+    public func renameMailbox(from oldName: String, to newName: String, for accountId: UUID) throws {
+        guard preferences.selectedMailboxByAccount[accountId] == oldName else { return }
+        let fallbackMap = preferences.selectedMailboxByAccount
+        preferences.selectedMailboxByAccount[accountId] = newName
+        do {
+            try store.savePreferences(preferences)
+        } catch {
+            preferences.selectedMailboxByAccount = fallbackMap
+            throw AccountError(error)
+        }
+    }
+
+    /// Removes the stored mailbox selection when a folder is deleted.
+    public func removeMailbox(_ name: String, for accountId: UUID) throws {
+        guard preferences.selectedMailboxByAccount[accountId] == name else { return }
+        let fallbackMap = preferences.selectedMailboxByAccount
+        preferences.selectedMailboxByAccount.removeValue(forKey: accountId)
+        do {
+            try store.savePreferences(preferences)
+        } catch {
+            preferences.selectedMailboxByAccount = fallbackMap
+            throw AccountError(error)
+        }
+    }
+
     /// Assumes mailbox is being selected for current `SessionStorage.selectedAccountId`
     public func selectMailbox(_ mailbox: String) throws {
         guard let currentAccountId = preferences.selectedAccountId else {

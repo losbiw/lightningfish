@@ -14,9 +14,11 @@ struct ReadEmailView: View {
     @State private var failure: Failure?
     @State private var email: Email
     @State private var showLabels = false
+    private let accountID: UUID?
 
-    init(_ email: Email) {
+    init(_ email: Email, accountID: UUID? = nil) {
         self.email = email
+        self.accountID = accountID
     }
 
     /// Mailboxes the message can be moved to, excluding the one it is already in.
@@ -106,8 +108,18 @@ struct ReadEmailView: View {
         }
 
         do {
-            if let emailWithBody = try await session.emailWithBody(for: uid) {
-                email = emailWithBody
+            let loaded: Email?
+            if let accountID {
+                loaded = try await session.emailWithBody(
+                    for: uid,
+                    accountID: accountID,
+                    mailboxName: email.mailboxName ?? session.selectedMailbox?.name ?? "INBOX"
+                )
+            } else {
+                loaded = try await session.emailWithBody(for: uid)
+            }
+            if let loaded {
+                email = loaded
             }
         } catch {
             failure = Failure(error, title: "Couldn't load the message")

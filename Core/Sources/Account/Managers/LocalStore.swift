@@ -60,6 +60,7 @@ extension LocalStore {
     public func deleteAccount(_ id: UUID) throws {
         let _ = try dbQueue.write { db in
             let accountId: String = id.uuidString
+            try db.execute(sql: "DELETE FROM emailSearch WHERE accountId = ?", arguments: [accountId])
             try MailboxRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try MailboxSyncStateRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try PendingOperationRecord.filter(Column("accountId") == accountId).deleteAll(db)
@@ -77,6 +78,7 @@ extension LocalStore {
 
     public func deleteAllAccounts() throws {
         let _ = try dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM emailSearch")
             try MailboxRecord.deleteAll(db)
             try MailboxSyncStateRecord.deleteAll(db)
             try PendingOperationRecord.deleteAll(db)
@@ -147,6 +149,8 @@ extension LocalStore {
             for email in emails {
                 let emailRec = EmailRecord(email, mailbox: mailbox, accountId: accountId)
                 try emailRec.save(db)
+
+                try Self.upsertSearchEntry(db: db, email: email, accountId: accountId, mailbox: mailbox)
 
                 try EmailLabelRecord
                     .filter(
@@ -278,6 +282,10 @@ extension LocalStore {
         try dbQueue.write { db in
             let accountId: String = accountId.uuidString
             for id in ids {
+                try db.execute(
+                    sql: "DELETE FROM emailSearch WHERE accountId = ? AND mailbox = ? AND emailId = ?",
+                    arguments: [accountId, mailbox, id]
+                )
                 try EmailLabelRecord
                     .filter(
                         Column("accountId") == accountId && Column("mailbox") == mailbox
@@ -310,6 +318,10 @@ extension LocalStore {
     public func deleteEmails(in mailbox: String, accountId: UUID) throws {
         try dbQueue.write { db in
             let accountId: String = accountId.uuidString
+            try db.execute(
+                sql: "DELETE FROM emailSearch WHERE accountId = ? AND mailbox = ?",
+                arguments: [accountId, mailbox]
+            )
             try EmailLabelRecord
                 .filter(Column("accountId") == accountId && Column("mailbox") == mailbox)
                 .deleteAll(db)
@@ -322,6 +334,137 @@ extension LocalStore {
             try EmailRecord
                 .filter(Column("accountId") == accountId && Column("mailbox") == mailbox)
                 .deleteAll(db)
+        }
+    }
+}
+
+// MARK: Search DB methods
+extension LocalStore {
+    private static func upsertSearchEntry(db: Database, email: Email, accountId: UUID, mailbox: String) throws {
+        let accountKey: String = accountId.uuidString
+        let existing: String? = try? String.fetchOne(
+            db,
+            sql: "SELECT bodyText FROM emailSearch WHERE accountId = ? AND mailbox = ? AND emailId = ?",
+            arguments: [accountKey, mailbox, email.id]
+        )
+        let bodyText: String = email.body.map { body in
+            body.text ?? body.html(.stripped) ?? ""
+        } ?? (existing ?? "")
+        let addresses: String = (email.to + email.cc + email.bcc + email.from + email.sender)
+            .flatMap(\.addresses)
+            .map { "\($0.label ?? "") \($0.value)" }
+            .joined(separator: " ")
+        let preview: String = email.preview ?? email.body?.preview ?? String(bodyText.prefix(300))
+        try db.execute(
+            sql: "DELETE FROM emailSearch WHERE accountId = ? AND mailbox = ? AND emailId = ?",
+            arguments: [accountKey, mailbox, email.id]
+        )
+        try db.execute(
+            sql: """
+                INSERT INTO emailSearch (accountId, mailbox, emailId, subject, addresses, preview, bodyText)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [
+                accountKey, mailbox, email.id, email.subject ?? "", addresses, preview, bodyText
+            ]
+        )
+    }
+
+    /// Searches the local cache. Uses FTS when available and falls back to bounded LIKE matching.
+    public func searchEmails(
+        query: String,
+        accountId: UUID?,
+        mailbox: String?,
+        limit: Int = 100
+    ) throws -> [SearchResult] {
+        let tokens: [String] = query
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .map(String.init)
+            .filter { !$0.isEmpty }
+        guard !tokens.isEmpty else { return [] }
+        let matchQuery: String = tokens.map { "\"\($0.replacingOccurrences(of: "\"", with: ""))\"*" }.joined(separator: " AND ")
+
+        return try dbQueue.read { db in
+            var sql: String = """
+                SELECT emailSearch.accountId AS accountId, emailSearch.mailbox AS mailbox,
+                       emailSearch.emailId AS emailId,
+                       snippet(emailSearch, 6, '[', ']', '…', 8) AS snippet,
+                       bm25(emailSearch) AS rank
+                FROM emailSearch
+                WHERE emailSearch MATCH ?
+                """
+            var arguments: [any DatabaseValueConvertible] = [matchQuery]
+            if let accountId {
+                sql += " AND emailSearch.accountId = ?"
+                arguments.append(accountId.uuidString)
+            }
+            if let mailbox {
+                sql += " AND emailSearch.mailbox = ?"
+                arguments.append(mailbox)
+            }
+            sql += " ORDER BY rank LIMIT ?"
+            arguments.append(limit)
+
+            func hits(from rows: [Row]) throws -> [SearchResult] {
+                var results: [SearchResult] = []
+                for row in rows {
+                    guard let accountString: String = row["accountId"],
+                        let accountUUID = UUID(uuidString: accountString),
+                        let mailbox: String = row["mailbox"],
+                        let emailId: String = row["emailId"]
+                    else { continue }
+                    guard let record = try EmailRecord
+                        .filter(
+                            Column("accountId") == accountString && Column("mailbox") == mailbox
+                                && Column("id") == emailId
+                        )
+                        .fetchOne(db)
+                    else { continue }
+                    let labels = try loadEmailLabels(db: db, accountId: accountUUID, mailbox: mailbox, emailId: emailId)
+                    results.append(
+                        SearchResult(
+                            accountID: accountUUID,
+                            mailboxName: mailbox,
+                            emailID: emailId,
+                            email: record.toEmail(labels: labels),
+                            snippet: (row["snippet"] as String?) ?? record.preview ?? "",
+                            rank: (row["rank"] as Double?) ?? 0,
+                            source: .local
+                        ))
+                }
+                return results
+            }
+
+            do {
+                let rows: [Row] = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(arguments))
+                return try hits(from: rows)
+            } catch {
+                // Fallback for builds without FTS5 or malformed FTS queries.
+                let pattern: String = "%\(query.replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_"))%"
+                var fallbackSQL: String = """
+                    SELECT accountId, mailbox, emailId, preview AS snippet, 0.0 AS rank
+                    FROM emailSearch
+                    WHERE (subject LIKE ? ESCAPE '\\' OR addresses LIKE ? ESCAPE '\\'
+                           OR preview LIKE ? ESCAPE '\\' OR bodyText LIKE ? ESCAPE '\\')
+                    """
+                var fallbackArguments: [any DatabaseValueConvertible] = [pattern, pattern, pattern, pattern]
+                if let accountId {
+                    fallbackSQL += " AND accountId = ?"
+                    fallbackArguments.append(accountId.uuidString)
+                }
+                if let mailbox {
+                    fallbackSQL += " AND mailbox = ?"
+                    fallbackArguments.append(mailbox)
+                }
+                fallbackSQL += " LIMIT ?"
+                fallbackArguments.append(limit)
+                let rows: [Row] = try Row.fetchAll(
+                    db,
+                    sql: fallbackSQL,
+                    arguments: StatementArguments(fallbackArguments)
+                )
+                return try hits(from: rows)
+            }
         }
     }
 }
@@ -931,6 +1074,25 @@ private struct LocalStoreMigrator {
                     t.column("downloadAttachments").notNull()
                     t.column("updatedAt").notNull()
                 }
+            })
+
+        migrator.registerMigration(
+            "Create local email search index",
+            migrate: { db in
+                try db.execute(
+                    sql: """
+                        CREATE VIRTUAL TABLE emailSearch USING fts5(
+                            accountId UNINDEXED,
+                            mailbox UNINDEXED,
+                            emailId UNINDEXED,
+                            subject,
+                            addresses,
+                            preview,
+                            bodyText,
+                            tokenize='unicode61'
+                        )
+                        """
+                )
             })
     }
 

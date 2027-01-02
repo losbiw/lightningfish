@@ -27,4 +27,11 @@ extension UIDSet {
     init(_ uid: UID) {
         self.init(range: MessageIdentifierRange(uid))
     }
+
+    /// Creates a non-empty UID set from individual UIDs.
+    public init?(_ uids: [UID]) {
+        guard !uids.isEmpty else { return nil }
+        let ranges = uids.map { MessageIdentifierRange<UID>($0) }
+        self.init(set: MessageIdentifierSet(ranges))
+    }
 }

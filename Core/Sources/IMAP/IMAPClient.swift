@@ -242,6 +242,12 @@ public class IMAPClient {
         return try await execute(command: ExamineCommand(name))
     }
 
+    /// Search the currently selected mailbox for text, returning matching UIDs.
+    public func search(text: String) async throws -> [UID] {
+        logger?.info("Searching current mailbox…")
+        return try await execute(command: SearchCommand(.text(Array(text.utf8))))
+    }
+
     /// Fetch the current status for a mailbox.
     public func status(mailbox name: MailboxName) async throws -> Mailbox.Status {
         logger?.info("Refreshing mailbox \(name) status…")

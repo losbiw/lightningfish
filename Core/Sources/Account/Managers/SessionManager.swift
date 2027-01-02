@@ -297,6 +297,82 @@ public final class SessionManager {
         try await manager.refreshMailboxes()
     }
 
+    /// Searches the local cache synchronously, honoring the requested scope.
+    public func searchLocal(_ query: String, scope: SearchScope) throws -> [SearchResult] {
+        let trimmed: String = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        switch scope {
+        case .currentMailbox:
+            guard let account = selectedAccount, let mailbox = selectedMailbox else { return [] }
+            return try store.searchEmails(query: trimmed, accountId: account.id, mailbox: mailbox.name)
+        case .account:
+            guard let account = selectedAccount else { return [] }
+            return try store.searchEmails(query: trimmed, accountId: account.id, mailbox: nil)
+        case .allAccounts:
+            return try store.searchEmails(query: trimmed, accountId: nil, mailbox: nil)
+        }
+    }
+
+    /// Augments local results with bounded server-side IMAP search.
+    public func searchServer(_ query: String, scope: SearchScope) async throws -> [SearchResult] {
+        let trimmed: String = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else { return [] }
+        var targets: [(Account, Mailbox)] = []
+        switch scope {
+        case .currentMailbox:
+            if let account = selectedAccount, let mailbox = selectedMailbox {
+                targets.append((account, mailbox))
+            }
+        case .account:
+            if let account = selectedAccount,
+                let manager = unifiedMailboxManager.mailboxManager(for: account)
+            {
+                if manager.mailboxes.isEmpty { try? await manager.refreshMailboxes() }
+                targets = manager.mailboxes.prefix(10).map { (account, $0) }
+            }
+        case .allAccounts:
+            for manager in unifiedMailboxManager.mailboxManagers {
+                for mailbox in manager.mailboxes.prefix(5) {
+                    targets.append((manager.account, mailbox))
+                    if targets.count >= 10 { break }
+                }
+                if targets.count >= 10 { break }
+            }
+        }
+        var results: [SearchResult] = []
+        var lastError: Error?
+        for (account, mailbox) in targets {
+            do {
+                let emails: [Email] = try await account.search(trimmed, in: mailbox)
+                try? store.cacheEmails(in: mailbox.name, accountId: account.id, emails: emails)
+                results.append(contentsOf: emails.map { email in
+                    SearchResult(
+                        accountID: account.id,
+                        mailboxName: mailbox.name,
+                        emailID: email.id,
+                        email: email,
+                        snippet: email.preview ?? email.subject ?? "",
+                        rank: 0,
+                        source: .server
+                    )
+                })
+            } catch {
+                lastError = error
+            }
+        }
+        if results.isEmpty, let lastError { throw lastError }
+        return results
+    }
+
+    /// Loads a message's full body from a specific account and mailbox.
+    public func emailWithBody(for uid: UID, accountID: UUID, mailboxName: String) async throws -> Email? {
+        guard let manager = unifiedMailboxManager.mailboxManagers.first(where: { $0.account.id == accountID }) else {
+            throw AccountError.session(.noMailboxExists)
+        }
+        let mailbox: Mailbox = manager.mailbox(mailboxName) ?? Mailbox(mailboxName)
+        return try await manager.emailWithBody(for: uid, in: mailbox)
+    }
+
     /// Loads a message's full body for the selected mailbox.
     public func emailWithBody(for uid: UID) async throws -> Email? {
         updateMailboxManagers()

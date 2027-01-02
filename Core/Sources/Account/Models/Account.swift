@@ -508,6 +508,22 @@ extension Account {
         }
     }
 
+    /// Searches messages in a mailbox on the server, returning at most 100 cached/envelope results.
+    public func search(_ query: String, in mailbox: Mailbox) async throws -> [Email] {
+        guard query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 else { return [] }
+        switch emailProtocol {
+        case .imap:
+            let client: IMAPClient = try await imapClient
+            let status: IMAP.Mailbox.Status = try await client.select(mailbox: IMAP.Mailbox.Name(mailbox.name))
+            let uids: [UID] = try await client.search(text: query)
+            guard !uids.isEmpty, let set = IMAP.UIDSet(Array(uids.prefix(100))) else { return [] }
+            let messages: MessageSet = try await client.fetch(uid: set, attributes: .header)
+            return Self.emails(messages, mailboxName: mailbox.name, uidValidity: status.uidValidity)
+        case .jmap:
+            throw AccountError.emailAddressNotSupported
+        }
+    }
+
     /// Adds or removes flags on messages in a mailbox.
     ///
     /// - Parameters:

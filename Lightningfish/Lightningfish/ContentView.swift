@@ -64,4 +64,5 @@ struct ContentView: View {
     ContentView()
         .environment(session)
         .environment(accountManager)
+        .environment(NetworkMonitor())
 }

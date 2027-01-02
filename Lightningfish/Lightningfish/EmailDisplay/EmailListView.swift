@@ -21,6 +21,15 @@ struct EmailListView: View {
     @State private var groupThreads: Bool = true
     @State private var availableLabels: [MessageLabel] = []
     @State private var labelFilter: MessageLabel?
+    @State private var searchText: String = ""
+    @State private var searchScope: SearchScope = .currentMailbox
+    @State private var searchResults: [SearchResult] = []
+    @State private var isSearchingServer: Bool = false
+    @State private var serverSearchUnavailable: Bool = false
+
+    private var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     private var isDraftsMailbox: Bool {
         let mailbox = session.selectedMailbox
@@ -140,7 +149,47 @@ struct EmailListView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ZStack(alignment: .bottomTrailing) {
-                if !hasLoaded && emails.isEmpty {
+                if isSearching {
+                    VStack(spacing: 0) {
+                        Picker("Search scope", selection: $searchScope) {
+                            ForEach(SearchScope.allCases) { scope in
+                                Text(scope.title).tag(scope)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal)
+                        .padding(.bottom, 8)
+                        if searchResults.isEmpty {
+                            if isSearchingServer {
+                                ProgressView("Searching server…")
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            } else {
+                                VStack(spacing: 6) {
+                                    Text("No results")
+                                    if serverSearchUnavailable {
+                                        Text("Server search is unavailable; showing cached results only.")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                        } else {
+                            List(searchResults) { result in
+                                NavigationLink {
+                                    ReadEmailView(result.email, accountID: result.accountID)
+                                } label: {
+                                    SearchResultRow(result: result, showMailbox: searchScope != .currentMailbox)
+                                }
+                            }
+                            .listStyle(.plain)
+                            if isSearchingServer {
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .accessibilityHidden(showDrawer)
+                } else if !hasLoaded && emails.isEmpty {
                     ProgressView()
                         .progressViewStyle(.circular)
                         .accessibilityHidden(showDrawer)
@@ -357,6 +406,31 @@ struct EmailListView: View {
                 }.accessibilityHidden(showDrawer)
             }
         }
+        .searchable(text: $searchText, prompt: "Search mail")
+        .task(id: "\(searchText)|\(searchScope.rawValue)") {
+            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !query.isEmpty else {
+                searchResults = []
+                isSearchingServer = false
+                serverSearchUnavailable = false
+                return
+            }
+            searchResults = (try? session.searchLocal(query, scope: searchScope)) ?? []
+            serverSearchUnavailable = false
+            guard query.count >= 2 else {
+                isSearchingServer = false
+                return
+            }
+            isSearchingServer = true
+            do {
+                let remote = try await session.searchServer(query, scope: searchScope)
+                let existing = Set(searchResults.map(\.id))
+                searchResults.append(contentsOf: remote.filter { !existing.contains($0.id) })
+            } catch {
+                serverSearchUnavailable = true
+            }
+            isSearchingServer = false
+        }
         .onChange(of: session.selectedMailbox, initial: true) {
             loadEmails()
         }
@@ -376,6 +450,36 @@ public enum SortStrategy {
     case date
     case status
     case hasAttachments
+}
+
+private struct SearchResultRow: View {
+    let result: SearchResult
+    let showMailbox: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(result.email.from.first?.addresses.first?.label ?? result.email.from.first?.addresses.first?.value ?? "")
+                    .font(.headline)
+                    .lineLimit(1)
+                Spacer()
+                if showMailbox {
+                    Text(result.mailboxName)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Text(result.email.subject ?? "(No subject)")
+                .font(.subheadline)
+                .lineLimit(1)
+            if !result.snippet.isEmpty {
+                Text(result.snippet)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+    }
 }
 
 private struct LocalDraftRow: View {

@@ -17,12 +17,19 @@ import Core
 // TODO: Revise default value and update sample email bodies for preview purposes. Ticket #599
 struct EmailBodyView: View {
     @Environment(\.openURL) private var openURL: OpenURLAction
-    @State var html = String.sampleHTML
+    @State private var html: String
     @State private var selection = ""
     @State private var textAttributes = TextAttributes()
     @FocusState private var keyboardShown: Bool
     @State var email: Email?
     let editable: Bool
+
+    /// Creates a body view showing `html` when given, otherwise the email's HTML body (or an empty body).
+    init(email: Email? = nil, html: String? = nil, editable: Bool) {
+        self.email = email
+        self.editable = editable
+        _html = State(initialValue: html ?? email?.body?.html() ?? "")
+    }
 
     /// Keyboard focus, which ignores changes when the view isn't `editable`.
     var focusBinding: Binding<Bool> {
@@ -62,8 +69,10 @@ struct EmailBodyView: View {
                     .animation(.easeIn(duration: 0.25), value: keyboardShown)
             }
         }
-        .onAppear {
-            html = email?.body?.html() ?? ""
+        .onChange(of: email?.id) {
+            if !editable, let body = email?.body?.html() {
+                html = body
+            }
         }
     }
 }

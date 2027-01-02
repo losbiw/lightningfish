@@ -36,6 +36,17 @@ struct ReadEmailView: View {
         }
     }
 
+    /// Marks the message as read once it is opened, updating the UI state when the server accepts it.
+    private func markAsRead() async {
+        guard email.unread else { return }
+        do {
+            try await session.markAsRead(email)
+            email.flags.insert(.seen)
+        } catch {
+            // Showing the message matters more than marking it read; leave it unread and let the user retry.
+        }
+    }
+
 
     var body: some View {
         NavigationView {
@@ -55,11 +66,14 @@ struct ReadEmailView: View {
                         SenderView(email: email)
 
                         if let html = email.body?.html() {
-                            // FIXME: only works with html for now
                             EmailBodyView(html: html, editable: false)
+                        } else if let text = email.body?.text, !text.isEmpty {
+                            Text(text)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
 
-                        if let attachments = email.body?.attachments {
+                        if let attachments = email.body?.attachments, !attachments.isEmpty {
                             AttachmentBlockView(attachments)
                         }
                     }
@@ -177,6 +191,7 @@ struct ReadEmailView: View {
         }
         .task {
             await loadBody()
+            await markAsRead()
         }
         .errorAlert($failure)
     }

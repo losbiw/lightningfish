@@ -35,7 +35,7 @@ struct EmailListView: View {
     func markSelectionAsRead() {
         Task {
             do {
-                session.markAsRead(selection)
+                try await session.markAsRead(selection)
                 emails = try await session.loadEmails()
             } catch {
                 failure = Failure(error, title: "Couldn't mark messages as read")

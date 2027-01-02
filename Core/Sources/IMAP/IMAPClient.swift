@@ -328,6 +328,36 @@ public class IMAPClient {
         return message
     }
 
+    /// Add or remove flags on messages identified by ``UID`` in the currently selected mailbox.
+    ///
+    /// - Parameters:
+    ///   - flags: The flags to add or remove.
+    ///   - operation: Whether to add (`.add`) or remove (`.remove`) the flags.
+    ///   - uids: The UIDs of the messages to change.
+    public func store(flags: [Flag], operation: StoreOperation, for uids: [UID]) async throws {
+        guard !uids.isEmpty else { return }
+        let ranges = uids.map { MessageIdentifierRange<UID>($0) }
+        guard let identifiers = UIDSetNonEmpty(set: NIOIMAPCore.UIDSet(ranges)) else { return }
+        let storeFlags: StoreFlags
+        switch operation {
+        case .add: storeFlags = .add(silent: false, list: flags)
+        case .remove: storeFlags = .remove(silent: false, list: flags)
+        case .replace: storeFlags = .replace(silent: false, list: flags)
+        }
+        let data: StoreData = .flags(storeFlags)
+        logger?.info("Setting flags \(flags) on \(uids.count) message(s)…")
+        try await execute(command: UIDStoreCommand(identifiers, data: data))
+    }
+
+    /// Move messages identified by ``UID`` to another mailbox in the currently selected mailbox.
+    public func move(uids: [UID], to mailbox: Mailbox.Name) async throws {
+        guard !uids.isEmpty else { return }
+        let ranges = uids.map { MessageIdentifierRange<UID>($0) }
+        guard let identifiers = UIDSetNonEmpty(set: NIOIMAPCore.UIDSet(ranges)) else { return }
+        logger?.info("Moving \(uids.count) message(s) to \(mailbox)…")
+        try await execute(command: UIDMoveCommand(identifiers, to: mailbox))
+    }
+
     public init(
         _ server: Server,
         logger: Logger? = Logger(subsystem: "net.lightningfish", category: "IMAP")

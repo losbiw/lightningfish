@@ -482,6 +482,28 @@ extension Account {
         }
     }
 
+    /// Adds or removes flags on messages in a mailbox.
+    ///
+    /// - Parameters:
+    ///   - flags: The unified flags to change.
+    ///   - add: Whether to add the flags (`true`) or remove them (`false`).
+    ///   - emails: The messages to change; they must carry a UID.
+    ///   - mailbox: The mailbox containing the messages.
+    /// - Throws: An error if signing in, selecting the mailbox, or storing the flags fails.
+    public func setFlags(_ flags: Set<UnifiedFlag>, add: Bool, for emails: [Email], in mailbox: Mailbox) async throws {
+        let uids: [UID] = emails.compactMap(\.uid)
+        guard !uids.isEmpty else { return }
+
+        switch emailProtocol {
+        case .imap:
+            let client: IMAPClient = try await imapClient
+            _ = try await client.select(mailbox: IMAP.Mailbox.Name(mailbox.name))
+            try await client.store(flags: flags.imapFlags, operation: add ? .add : .remove, for: uids)
+        case .jmap:
+            throw AccountError.emailAddressNotSupported
+        }
+    }
+
     /// Fetch the newest emails in a mailbox, newest first; for IMAP, up to ``visibleLimit`` (see ``emails(in:)``).
     ///
     /// - Parameter mailbox: The mailbox to fetch from.

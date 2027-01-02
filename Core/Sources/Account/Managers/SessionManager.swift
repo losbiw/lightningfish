@@ -133,8 +133,39 @@ public final class SessionManager {
         return try await mailboxManager.emailWithBody(for: uid, in: mailbox)
     }
 
-    public func markAsRead(_ emails: some Sequence<String>) {
+    /// Marks messages read on the server and in the local cache.
+    public func markAsRead(_ ids: some Sequence<String>) async throws {
+        try await setSeen(true, for: ids)
+    }
 
+    /// Marks messages unread on the server and in the local cache.
+    public func markAsUnread(_ ids: some Sequence<String>) async throws {
+        try await setSeen(false, for: ids)
+    }
+
+    /// Marks a single opened message as read.
+    public func markAsRead(_ email: Email) async throws {
+        guard !email.flags.contains(.seen) else { return }
+        guard let account = selectedAccount,
+            let mailboxManager = unifiedMailboxManager.mailboxManager(for: account),
+            let mailbox = selectedMailbox
+        else {
+            throw AccountError.session(.noMailboxExists)
+        }
+        try await mailboxManager.setFlags([.seen], add: true, on: [email], in: mailbox)
+    }
+
+    private func setSeen(_ seen: Bool, for ids: some Sequence<String>) async throws {
+        guard let account = selectedAccount,
+            let mailboxManager = unifiedMailboxManager.mailboxManager(for: account),
+            let mailbox = selectedMailbox
+        else {
+            throw AccountError.session(.noMailboxExists)
+        }
+        let idSet: Set<String> = Set(ids)
+        let emails: [Email] = (mailboxManager.emails[mailbox.name] ?? []).filter { idSet.contains($0.id) }
+        guard !emails.isEmpty else { return }
+        try await mailboxManager.setFlags([.seen], add: seen, on: emails, in: mailbox)
     }
 
 

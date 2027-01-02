@@ -109,6 +109,32 @@ public final class MailboxManager {
         return mergedEmails
     }
 
+    /// Adds or removes flags on messages, updating both the server and the cached copy.
+    public func setFlags(_ flags: Set<UnifiedFlag>, add: Bool, on emails: [Email], in mailbox: Mailbox) async throws {
+        try await account.setFlags(flags, add: add, for: emails, in: mailbox)
+        let changedIDs: Set<String> = Set(emails.map(\.id))
+        var updated: [Email] = []
+        for var email in emails {
+            if add {
+                email.flags.formUnion(flags)
+            } else {
+                email.flags.subtract(flags)
+            }
+            updated.append(email)
+        }
+        try store.cacheEmails(in: mailbox.name, accountId: account.id, emails: updated)
+        if var cached = self.emails[mailbox.name] {
+            for index in cached.indices where changedIDs.contains(cached[index].id) {
+                if add {
+                    cached[index].flags.formUnion(flags)
+                } else {
+                    cached[index].flags.subtract(flags)
+                }
+            }
+            self.emails[mailbox.name] = cached
+        }
+    }
+
     /// Create a new mailbox with the given name.
     public func createMailbox(_ name: String) async throws {
         try await account.createMailbox(name)

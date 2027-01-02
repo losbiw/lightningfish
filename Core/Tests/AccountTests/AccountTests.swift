@@ -57,7 +57,7 @@ extension AccountTests {
 extension AccountTests {
     @Test(.enabled(if: isKeychainAvailable)) func authorization() async throws {
         URLCredentialStorage.shared.deleteAuthorizations()
-        var account: Account = try await .autoconfigured("example@fastmail.com")
+        var account: Account = Account("example@fastmail.com")
         #expect(account.authorization == .none)
         account.authorization =
             .oauth(

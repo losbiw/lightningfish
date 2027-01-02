@@ -123,7 +123,12 @@ struct URLCredentialStorageTests {
 
 var isKeychainAvailable: Bool {
     #if os(macOS)
-    true  // Keychain only available (to non-hosted tests) on macOS
+    let space = URLProtectionSpace(host: "keychain-probe-\(UUID().uuidString)")
+    let authorization = Authorization.basic(user: "probe", password: "probe")
+    URLCredentialStorage.shared.set(authorization: authorization, space: space)
+    let stored = URLCredentialStorage.shared.authorization(for: authorization.user, space: space)
+    URLCredentialStorage.shared.deleteAuthorizations(space: space)
+    return stored == authorization
     #else
     false
     #endif

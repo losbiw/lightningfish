@@ -47,7 +47,12 @@ extension URL {
 /// Test environment detection.
 extension ProcessInfo {
     /// Indicates whether the current process is running under XCTest.
-    var isTestEnvironment: Bool { environment["XCTestSessionIdentifier"] != nil }
+    var isTestEnvironment: Bool {
+        environment["XCTestSessionIdentifier"] != nil
+            || environment["XCTestConfigurationFilePath"] != nil
+            || environment.keys.contains { $0.hasPrefix("SWIFT_TESTING") }
+            || processName.localizedCaseInsensitiveContains("test")
+    }
 }
 
 /// A convenience global that mirrors `ProcessInfo.processInfo.isTestEnvironment`.

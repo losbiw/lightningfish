@@ -109,29 +109,51 @@ public actor SyncEngine {
                 state.lastAttemptAt = Date()
                 var page = 0
                 var lastUIDValidity: UInt32?
+                var downloadsComplete = false
                 while page < 200 {
                     let result: Account.EmailPage = try await account.emailPage(in: mailbox, page: page)
                     lastUIDValidity = result.emails.compactMap(\.uidValidity).first.map { UInt32($0) } ?? lastUIDValidity
                     if state.uidValidity != nil, let lastUIDValidity, state.uidValidity != lastUIDValidity {
                         try store.deleteEmails(in: mailbox.name, accountId: account.id)
-                    }
-                    if state.uidValidity != nil, let lastUIDValidity, state.uidValidity != lastUIDValidity {
                         state.downloadsComplete = false
                     }
                     state.uidValidity = lastUIDValidity
+                    let uidValidity: UIDValidity? = lastUIDValidity.flatMap { UIDValidity(exactly: $0) }
                     var cached: [Email] = []
+                    var allMessagesAlreadyCached: Bool = !result.emails.isEmpty
                     for email in result.emails {
+                        if let uid = email.uid,
+                            let existing = try? store.loadEmailBody(
+                                for: uid,
+                                in: mailbox.name,
+                                accountId: account.id,
+                                uidValidity: uidValidity
+                            ),
+                            existing.body != nil
+                        {
+                            continue
+                        }
+                        allMessagesAlreadyCached = false
                         if let full = try? await account.email(email) {
                             cached.append(full)
                         } else {
                             cached.append(email)
                         }
                     }
-                    try store.cacheEmails(in: mailbox.name, accountId: account.id, emails: cached)
-                    if !result.hasMore { break }
+                    if !cached.isEmpty {
+                        try store.cacheEmails(in: mailbox.name, accountId: account.id, emails: cached)
+                    }
+                    if state.downloadsComplete && allMessagesAlreadyCached {
+                        downloadsComplete = true
+                        break
+                    }
+                    if !result.hasMore {
+                        downloadsComplete = true
+                        break
+                    }
                     page += 1
                 }
-                state.downloadsComplete = true
+                state.downloadsComplete = downloadsComplete
                 state.lastSyncAt = Date()
                 state.lastError = nil
                 try store.saveMailboxSyncState(state)

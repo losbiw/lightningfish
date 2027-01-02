@@ -182,7 +182,9 @@ public func isConnectivityFailure(_ error: Error) -> Bool {
     if let error = error as? IMAPError {
         switch error {
         case .notConnected, .serverDisconnected, .timedOut, .serverUnavailable: return true
-        default: return false
+        case .underlying(let inner): return isConnectivityFailure(inner)
+        default:
+            return isConnectivityDescription(error.description)
         }
     }
     if let error = error as? URLError {
@@ -194,12 +196,33 @@ public func isConnectivityFailure(_ error: Error) -> Bool {
             return false
         }
     }
+    if let error = error as? SMTPError {
+        switch error {
+        case .timedOut, .remoteConnectionClosed:
+            return true
+        case .response(let message):
+            return isConnectivityDescription(message)
+        default:
+            return false
+        }
+    }
     if let error = error as? AccountError {
         switch error {
         case .imap(let inner): return isConnectivityFailure(inner)
+        case .smtp(let inner): return isConnectivityFailure(inner)
         case .underlying(let inner): return isConnectivityFailure(inner)
         default: return false
         }
     }
-    return false
+    return isConnectivityDescription("\(error)")
+}
+
+private func isConnectivityDescription(_ text: String) -> Bool {
+    let message = text.lowercased()
+    let markers = [
+        "timed out", "network", "offline", "not connected", "connection refused", "connection closed",
+        "connection reset", "no route to host", "host is down", "cannot find host", "could not connect",
+        "internet connection appears to be offline", "dns lookup failed", "server disconnected"
+    ]
+    return markers.contains { message.contains($0) }
 }

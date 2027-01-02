@@ -31,6 +31,37 @@ struct OfflineTests {
         #expect(try store.loadPendingOperations(accountId: accountID).isEmpty)
     }
 
+    @Test func connectivityFailureClassifiesWrappedErrors() {
+        #expect(isConnectivityFailure(IMAPError.underlying(URLError(.notConnectedToInternet))))
+        #expect(isConnectivityFailure(SMTPError.timedOut))
+        #expect(isConnectivityFailure(AccountError.smtp(.remoteConnectionClosed)))
+        #expect(!isConnectivityFailure(SMTPError.response("550 mailbox unavailable")))
+        #expect(!isConnectivityFailure(AccountError.validation("invalid folder")))
+    }
+
+    @Test func clearingCachedEmailsRemovesSearchAndResetsSyncState() throws {
+        let store: LocalStore = try LocalStore(dbPath: ":memory:")
+        let accountID: UUID = UUID()
+        try store.cacheEmails(
+            in: "INBOX",
+            accountId: accountID,
+            emails: [Email(subject: "Report", body: EmailBody(text: "Budget"), uid: UID(rawValue: 1), id: "e1")]
+        )
+        var state: MailboxSyncStateRecord = MailboxSyncStateRecord(accountID: accountID, mailbox: "INBOX")
+        state.uidValidity = 42
+        state.lastSyncAt = Date()
+        state.downloadsComplete = true
+        try store.saveMailboxSyncState(state)
+
+        try store.deleteCachedEmails(for: accountID)
+
+        #expect(try store.searchEmails(query: "budget", accountId: accountID, mailbox: "INBOX").isEmpty)
+        let cleared = try store.loadMailboxSyncState(accountId: accountID, mailbox: "INBOX")
+        #expect(cleared?.uidValidity == 42)
+        #expect(cleared?.lastSyncAt == nil)
+        #expect(cleared?.downloadsComplete == false)
+    }
+
     @Test func offlineSettingsRoundTrip() throws {
         let store: LocalStore = try LocalStore(dbPath: ":memory:")
         let accountID: UUID = UUID()

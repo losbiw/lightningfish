@@ -98,9 +98,19 @@ extension LocalStore {
     public func deleteCachedEmails(for accountId: UUID) throws {
         try dbQueue.write { db in
             let accountId: String = accountId.uuidString
+            try db.execute(sql: "DELETE FROM emailSearch WHERE accountId = ?", arguments: [accountId])
+            try EmailLabelRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try EmailAttachmentRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try EmailBodyRecord.filter(Column("accountId") == accountId).deleteAll(db)
             try EmailRecord.filter(Column("accountId") == accountId).deleteAll(db)
+            try db.execute(
+                sql: """
+                    UPDATE mailboxSyncStateRecord
+                    SET downloadsComplete = 0, lastSyncAt = NULL, uidNext = NULL, highestModSeq = NULL
+                    WHERE accountId = ?
+                    """,
+                arguments: [accountId]
+            )
         }
     }
 

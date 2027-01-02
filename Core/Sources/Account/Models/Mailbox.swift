@@ -95,7 +95,7 @@ extension Mailbox {
         self.name = mailbox.0.path.name.description
         self.parentID = nil
         self.pathSeparator = mailbox.0.path.pathSeparator
-        self.role = mailbox.0.path.suggestedRole  // Map JMAP mailbox roles to IMAP mailboxes
+        self.role = Mailbox.role(from: mailbox.0.attributes) ?? mailbox.0.path.suggestedRole
         self.rights = mailbox.0.path.suggestedRights  // Shim mailbox permissions until IMAP MYRIGHTS implemented
         self.isSubscribed = !mailbox.0.attributes.filter({ $0 == .subscribed }).isEmpty
         self.unreadEmails = mailbox.1?.unseenCount
@@ -123,6 +123,20 @@ extension Mailbox {
 ///
 /// These helpers provide best-effort mappings to JMAP-like semantics when IMAP
 /// servers do not expose full metadata (e.g., `MYRIGHTS`).
+extension Mailbox {
+    /// Maps RFC 6154 SPECIAL-USE attributes to the shared role model.
+    static func role(from attributes: [IMAP.Mailbox.Attribute]) -> Role? {
+        let names = Set(attributes.map { String($0).lowercased() })
+        if names.contains(#"\inbox"#) { return .inbox }
+        if names.contains(#"\drafts"#) { return .drafts }
+        if names.contains(#"\sent"#) { return .sent }
+        if names.contains(#"\trash"#) { return .trash }
+        if names.contains(#"\junk"#) { return .junk }
+        if names.contains(#"\archive"#) { return .archive }
+        return nil
+    }
+}
+
 extension IMAP.Mailbox.Path {
 
     /// A best-effort estimate of mailbox rights based on role and Gmail path prefix.

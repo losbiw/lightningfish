@@ -31,6 +31,17 @@ struct MailboxTests {
         #expect(actual == expected)
     }
 
+    @Test func init_mapsSpecialUseAttributes_regardlessOfLocalizedName() throws {
+        let drafts = IMAP.Mailbox(
+            attributes: [#"\Drafts"#],
+            path: try IMAP.Mailbox.Path(name: "Entwürfe"),
+            extensions: [:]
+        )
+        let result = Mailbox((drafts, nil))
+        #expect(result.role == .drafts)
+        #expect(result.name == "Entwürfe")
+    }
+
     //Expect: Have no separator.
     //Case: When the mailbox is made from a JMAP mailbox, which has a parent and not a path.
     @Test func init_hasNoPathSeparator_whenMailboxIsFromJMAP() {

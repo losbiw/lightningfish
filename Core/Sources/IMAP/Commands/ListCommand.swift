@@ -73,10 +73,11 @@ class ListHandler: IMAPCommandHandler, @unchecked Sendable {
 
 extension [ReturnOption] {
 
-    /// Return subscription state and message counts with every listed mailbox.
+    /// Return subscription state, message counts and special-use attributes with every listed mailbox.
     static let standard: Self = [
         .subscribed,
-        .statusOption(.standard)
+        .statusOption(.standard),
+        .specialUse
     ]
 
     // Filter unsupported return options according to server capabilities
@@ -84,9 +85,11 @@ extension [ReturnOption] {
         guard capabilities.contains(.listExtended) else {
             return []  // Server only accepts `LIST` without a `RETURN` clause
         }
+        let supportsSpecialUse: Bool = capabilities.contains(Capability(rawValue: "SPECIAL-USE")!)
         return filter { option in
             switch option {
             case .statusOption: capabilities.contains(.listStatus)
+            case .specialUse: supportsSpecialUse
             default: true
             }
         }
